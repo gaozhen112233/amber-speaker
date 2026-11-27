@@ -1456,6 +1456,13 @@ void Pet::DrainCommands()
             if (track.keys.size() >= 2) tracks_.push_back(track);
         }
         else if (command == "animstop") { for (auto& track : tracks_) track.loop = false; }
+        // 头部跳变哨兵（见 Model.hpp 里 headTrap_ 的说明）。默认关。
+        else if (command == "headtrap")
+        {
+            headTrap_ = std::atoi(a.c_str()) != 0;
+            trapPrimed_ = false;
+            LogLine(headTrap_ ? "诊断：头部跳变哨兵已开（阈值 3 度/帧）" : "诊断：头部跳变哨兵已关");
+        }
     }
 }
 
@@ -1651,23 +1658,26 @@ void Pet::TickIdle(float dt)
     {
         const float kPulseLength = (idlePulseKind_ == 4) ? 2.2f : 1.6f;
         idlePulseT_ += dt;
-        if (idlePulseT_ >= kPulseLength) idlePulseT_ = -1;
-        else
+        // ★ 2026-11-27：包络的时间轴夹到 kPulseLength，让结尾那一帧一定算出 e = 0
+        //   并且**真的写出去**。原来的写法是「越过终点就直接把 idlePulseT_ 置 -1、
+        //   整段跳过」，于是最后一次写入还停在半山腰（一个 120ms 的慢帧能让 e 停在
+        //   0.39，歪头残留 1.8 度），下一帧却直接归零 —— 和 hold 那条是同一类跳变。
+        //   多写一帧不花什么，但曲线就闭合了。
+        const float pulseT = std::min(idlePulseT_, kPulseLength);
+        // 半个正弦包络：起落都是平的，不会「啪」地弹一下
+        const float e = std::sin(3.14159265f * pulseT / kPulseLength);
+        if (idlePulseKind_ == 0) p.ay -= 3.2f * e;              // 轻轻低头
+        else if (idlePulseKind_ == 1) p.az += 4.5f * e;         // 歪一下头
+        else if (idlePulseKind_ == 2) p.ax += 5.0f * e;         // 瞟一眼
+        else if (idlePulseKind_ == 3) p.px += 3.0f * e;         // 重心挪一下
+        else if (idlePulseKind_ == 4)
         {
-            // 半个正弦包络：起落都是平的，不会「啪」地弹一下
-            const float e = std::sin(3.14159265f * idlePulseT_ / kPulseLength);
-            if (idlePulseKind_ == 0) p.ay -= 3.2f * e;              // 轻轻低头
-            else if (idlePulseKind_ == 1) p.az += 4.5f * e;         // 歪一下头
-            else if (idlePulseKind_ == 2) p.ax += 5.0f * e;         // 瞟一眼
-            else if (idlePulseKind_ == 3) p.px += 3.0f * e;         // 重心挪一下
-            else if (idlePulseKind_ == 4)
-            {
-                // 快速左右看：包络 × 两次正弦，起落仍然归零
-                const float wobble = std::sin(4.0f * 3.14159265f * idlePulseT_ / kPulseLength);
-                p.ax += 6.0f * e * wobble;
-            }
-            else p.lean += 2.5f * e;                                // 前倾一点
+            // 快速左右看：包络 × 两次正弦，起落仍然归零
+            const float wobble = std::sin(4.0f * 3.14159265f * pulseT / kPulseLength);
+            p.ax += 6.0f * e * wobble;
         }
+        else p.lean += 2.5f * e;                                // 前倾一点
+        if (idlePulseT_ >= kPulseLength) idlePulseT_ = -1;
     }
 
     // 眼神扫视：每 1.5~6 秒换一个目标，快速但不瞬移。幅度 ±0.35，够看出「眼睛在动」，
@@ -1731,8 +1741,15 @@ void Pet::TickIdle(float dt)
     // 待机自己「环视」风格的转头是 8.5+2.0=10.5 度，而动作曲线（打喷嚏 AngleY 19、
     // 甩头发 AngleX 6~12）都差不多这个量级 —— 不压下去，动作和背景晃动分不开，
     // 看着就是「点了没反应」。呼吸和眼神不压：它们是底噪，压了反而假。
+    //
+    // ★ 2026-11-27 同样是「瞬间」的来源：原来收放都用 dt*6（≈0.17s 时间常数），
+    //   12fps 下每帧走 50%，动作一结束就在两帧内把待机摆幅从 25% 弹回 100% ——
+    //   如果那会儿待机正歪着 -8 度，头会一帧从 -2 度跳到 -8 度，正是用户说的「瞬间」。
+    //   现在也拆成不对称：压下去快（0.12s，动作要立得住），放回来慢（0.6s，收得自然）。
     const bool gesturing = gestures_ && !gestures_->IsFinished();
-    idleScale_ += ((gesturing ? 0.25f : 1.0f) - idleScale_) * std::min(1.0f, dt * 6.0f);
+    const float idleTarget = gesturing ? 0.25f : 1.0f;
+    const float idleTau = gesturing ? 0.12f : 0.60f;
+    idleScale_ += (idleTarget - idleScale_) * (1.0f - std::exp(-dt / idleTau));
     p.ax *= idleScale_;
     p.ay *= idleScale_;
     p.az *= idleScale_;
@@ -1837,12 +1854,27 @@ void Pet::Tick(float dt)
     };
 
     // 按住的值像表情一样淡入淡出，否则情绪会生硬地跳上去。
+    //
+    // ★ 2026-11-27 用户报「说话时歪头瞬间变回，很诡异」，实测抓到元凶就在这两行：
+    //   把 ParamAngleZ 按到 16 度再 clear，相邻两帧采到 -15.98 → -4.64 → -1.48 → -0.38。
+    //   12fps 下 dt≈83ms，0.15s 的时间常数意味着**一帧就走掉 42%**，三帧回正 ——
+    //   16 度的歪头在 0.25 秒里被"啪"地掰直，看着当然像 bug。
+    //
+    //   所以这里拆成不对称的两个时间常数：
+    //     · 淡入 0.18s —— 摆姿势要利落，慢了像反应迟钝；
+    //     · 淡出 0.45s —— 收姿势要像人，真人把头从歪 16 度正回来大约半秒。
+    //   0.45s 在 12fps 下每帧只走 17%，是连续滑动而不是台阶。
+    //
+    //   注意 clear 时 target 并不变（还是 16），只有 weight 在降，所以这里是**单指数**，
+    //   不存在「value 和 weight 同时衰减、时间常数被偷偷减半」的叠加效应。
     std::vector<std::pair<std::string, Hold*>> held;
     for (auto hold = holds_.begin(); hold != holds_.end();)
     {
         Hold& entry = hold->second;
-        entry.weight += ((entry.on ? 1.0f : 0.0f) - entry.weight) * (1 - std::exp(-dt / 0.15f));
-        entry.value += (entry.target - entry.value) * (1 - std::exp(-dt / 0.15f));
+        const float tau = entry.on ? 0.18f : 0.45f;
+        const float k = 1 - std::exp(-dt / tau);
+        entry.weight += ((entry.on ? 1.0f : 0.0f) - entry.weight) * k;
+        entry.value += (entry.target - entry.value) * k;
         if (!entry.on && entry.weight < 0.01f) { hold = holds_.erase(hold); continue; }
         if (!lid(hold->first, 1 + (entry.value - 1) * entry.weight)) held.push_back({ hold->first, &entry });
         ++hold;
@@ -1936,6 +1968,36 @@ void Pet::Tick(float dt)
     for (int index : hiddenPartIndex_) _model->SetPartOpacity(static_cast<csmUint32>(index), 0.0f);
     _model->Update();
     const auto tF = now();
+
+    // 头部跳变哨兵（诊断用，默认关）。见 Model.hpp 里 headTrap_ 的说明：
+    // 「说话时歪头瞬间变回」这类报障在日志里原本没有任何痕迹，只能靠猜；
+    // 打开之后凡是单帧超过 3 度的变化都会留下一行，带齐当时的所有嫌疑上下文。
+    if (headTrap_)
+    {
+        const float hx = _model->GetParameterValue(ids->GetId("ParamAngleX"));
+        const float hy = _model->GetParameterValue(ids->GetId("ParamAngleY"));
+        const float hz = _model->GetParameterValue(ids->GetId("ParamAngleZ"));
+        if (!trapPrimed_)
+        {
+            trapPrimed_ = true;
+        }
+        else if (std::fabs(hx - trapX_) > 3.0f || std::fabs(hy - trapY_) > 3.0f
+                 || std::fabs(hz - trapZ_) > 3.0f)
+        {
+            char text[360];
+            std::snprintf(text, sizeof(text),
+                    "头部跳变：X %.1f->%.1f Y %.1f->%.1f Z %.1f->%.1f | dt=%.0fms"
+                    " 待机缩放=%.2f 按住=%d 轨道=%d 动作=%s 脉冲=%.2f",
+                    trapX_, hx, trapY_, hy, trapZ_, hz, dt * 1000.0f, idleScale_,
+                    static_cast<int>(holds_.size()), static_cast<int>(tracks_.size()),
+                    (gestures_ && !gestures_->IsFinished()) ? "在播" : "空闲", idlePulseT_);
+            LogLine(text);
+        }
+        trapX_ = hx;
+        trapY_ = hy;
+        trapZ_ = hz;
+    }
+
     profAccumMs_[3] += dur(tC, tD);
     profAccumMs_[4] += dur(tE, tF);
 

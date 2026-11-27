@@ -242,6 +242,19 @@ private:
     float idleGazeIn_ = 2;
     float lidOpen_[2] = { 1, 1 };
     bool blinkBlocked_ = false;
+
+    /**
+     * 头部跳变哨兵（默认关，{@code diag headtrap 1} 打开）。
+     *
+     * <p>「说话时歪头瞬间变回」这类报障最难的地方是：肉眼看得见、日志里什么都没有，
+     * 只能靠猜。打开之后每帧拿 ParamAngleX/Y/Z 和上一帧比，单帧变化超过 3 度就打一行，
+     * 带上当时的全部嫌疑上下文（按住表规模、轨道数、待机缩放、是否在播动作、脉冲进度）。
+     * 一帧一次比较多，但只在出问题时才打，平时零开销。
+     */
+    bool headTrap_ = false;
+    float trapX_ = 0, trapY_ = 0, trapZ_ = 0;
+    bool trapPrimed_ = false;
+
     /** 应用侧左右镜像（见 SetFlipX 的注释）。真机屏默认要开。 */
     bool flipX_ = true;
     /** 摆台：NDC 平移 + 缩放倍率（见 SetViewFit）。0,0,1 = 原样。 */
