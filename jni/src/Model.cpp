@@ -1419,6 +1419,14 @@ void Pet::DrainCommands()
         // 说话时的嘴。单独一条命令而不是 set ParamMouthOpenY，因为它必须**叠在**嘴型通道上：
         // 「大笑」把 ParamMouthOpenY 按住 0.6，这时她开口说话，嘴还得在 0.6 的基础上继续动。
         else if (command == "mouth") mouthLevel_ = std::min(1.0f, std::max(0.0f, std::strtof(a.c_str(), nullptr)));
+        // 整段说话的开/关（不是"这一帧有没有出字"，见 Model.hpp 里 speaking_ 的说明）。
+        else if (command == "speaking")
+        {
+            const bool was = speaking_;
+            speaking_ = std::atoi(a.c_str()) != 0;
+            if (was != speaking_)
+                LogLine(speaking_ ? "整段说话开始（待机肢体动作暂停）" : "整段说话结束（待机肢体动作恢复排队）");
+        }
         // 舞台光晕强度（0~1）。0 = 纯透明，完全交给实体 LED 灯带；1 = 底部最亮。
         // 默认 0.5，让虚像「踩」在一束暖光里，又不会盖过实体蓝光。
         else if (command == "stage") stageGlow_ = std::min(1.0f, std::max(0.0f, std::strtof(a.c_str(), nullptr)));
@@ -1705,8 +1713,14 @@ void Pet::TickIdle(float dt)
     // 现在主力换成 m30~m36（tools/gen_big_motions.py 生成）：幅度打满、多参数叠加、
     // 节奏「快起-停住-收回」，实测画面变化 15%+（老的是 2~5%）。
     // 老的那批留在 assets 里给调参台看，不再进随机池 —— 池里只留下确实有帧差的几个。
-    idleGestureIn_ -= dt;
-    if (idleGestureIn_ <= 0 && mouthLevel_ <= 0.001f && gestures_ && gestures_->IsFinished())
+    // 说话期间冻结倒计时，而且至少留 2 秒 —— 否则一整段对话会把它减到负数，
+    // 她话音刚落就立刻开始伸懒腰，看着像急着收工。
+    if (speaking_)
+    {
+        if (idleGestureIn_ < 2.0f) idleGestureIn_ = 2.0f;
+    }
+    else idleGestureIn_ -= dt;
+    if (idleGestureIn_ <= 0 && !speaking_ && mouthLevel_ <= 0.001f && gestures_ && gestures_->IsFinished())
     {
         static const char* kGestures[] = {
             // 大幅度（新增，权重占多数）
@@ -1727,8 +1741,13 @@ void Pet::TickIdle(float dt)
         if (name)
         {
             PlayMotion(name);
-            std::string message = std::string("待机肢体动作：") + name;
-            LogLine(message.c_str());
+            // 带上当时的口型/说话状态：排查「说话中她突然伸懒腰」这类问题时，
+            // 光看「动作 X 开始播」分不清是判据漏了还是动作本来就在播。
+            char note[200];
+            std::snprintf(note, sizeof(note),
+                    "待机肢体动作：%s（整段说话=%d 嘴型=%.2f 待机缩放=%.2f）",
+                    name, speaking_ ? 1 : 0, mouthLevel_, idleScale_);
+            LogLine(note);
             idleGestureIn_ = 12.0f + (std::rand() % 160) * 0.1f;   // 12~28 秒
         }
         else idleGestureIn_ = 30.0f;   // 这个模型没有动作库，别每帧都重试
@@ -1745,11 +1764,23 @@ void Pet::TickIdle(float dt)
     // ★ 2026-11-27 同样是「瞬间」的来源：原来收放都用 dt*6（≈0.17s 时间常数），
     //   12fps 下每帧走 50%，动作一结束就在两帧内把待机摆幅从 25% 弹回 100% ——
     //   如果那会儿待机正歪着 -8 度，头会一帧从 -2 度跳到 -8 度，正是用户说的「瞬间」。
-    //   现在也拆成不对称：压下去快（0.12s，动作要立得住），放回来慢（0.6s，收得自然）。
+    //   现在也拆成不对称：压下去 0.45s / 放回来 0.6s。
+    //
+    //   ⚠️ 压低这一侧原本只给 0.12s（想着「动作要立得住」），实测证明是错的：
+    //   `头部跳变：Z 3.8 → -3.6，dt=85ms，待机缩放=0.25，动作=在播` —— 动作刚开始的那一帧
+    //   把待机摆幅砍掉 75%，头当场被掰直，一帧 7.4 度。压得再快也只是让「抢戏」提前，
+    //   换不来任何好处，所以两边都放慢。
     const bool gesturing = gestures_ && !gestures_->IsFinished();
-    const float idleTarget = gesturing ? 0.25f : 1.0f;
-    const float idleTau = gesturing ? 0.12f : 0.60f;
-    idleScale_ += (idleTarget - idleScale_) * (1.0f - std::exp(-dt / idleTau));
+    // 说话期间**冻结**这个缩放：不压也不放。
+    // 为什么：待机肢体动作可能在开口前两秒刚开始播，这时压下去会把待机姿势砍掉 75%
+    // （实测 `待机缩放=0.29` 那一帧头直接甩 5 度）；反过来说话结束时突然恢复也是同一个坑。
+    // 让它在整段说话里保持开口那一刻的值，两头都不会跳。
+    if (!speaking_)
+    {
+        const float idleTarget = gesturing ? 0.25f : 1.0f;
+        const float idleTau = gesturing ? 0.45f : 0.60f;
+        idleScale_ += (idleTarget - idleScale_) * (1.0f - std::exp(-dt / idleTau));
+    }
     p.ax *= idleScale_;
     p.ay *= idleScale_;
     p.az *= idleScale_;
@@ -1871,7 +1902,7 @@ void Pet::Tick(float dt)
     for (auto hold = holds_.begin(); hold != holds_.end();)
     {
         Hold& entry = hold->second;
-        const float tau = entry.on ? 0.18f : 0.45f;
+        const float tau = entry.on ? 0.30f : 0.85f;
         const float k = 1 - std::exp(-dt / tau);
         entry.weight += ((entry.on ? 1.0f : 0.0f) - entry.weight) * k;
         entry.value += (entry.target - entry.value) * k;

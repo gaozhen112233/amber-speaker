@@ -98,6 +98,8 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
     private final Mouth mouth = new Mouth();
     /** 上一帧是不是在说话。只为了在「开口/闭嘴」这两个转折点各打一行日志。 */
     private boolean mouthTalking;
+    /** 已经告诉渲染器「她在说话」没有，用来避免每句都重发同一条命令。见 {@link #setSpeaking}。 */
+    private boolean speakingFlag;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     /** 等着说的句子。一行一个气泡，说完一行接下一行；带 ttl 的和会被打断的都在里面管。 */
@@ -2162,6 +2164,7 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
                 // 说完了：把嘴闭上再收工。这一句不能省——直接 return 的话她说完最后一帧
                 // 张着的嘴会一直僵在那里，直到下一句话才动。
                 setMouth(false);
+                setSpeaking(false);
                 // 气泡不是立刻消失：它停一会儿再淡出去，让人来得及看完最后一句。
                 view.dismiss();
                 // 说完了：把姿势留给待机，表情不重置（契约 §15）
@@ -2195,10 +2198,29 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         current.muteWaits(voiced);
         pending = null;
         lineStartNanos = frameTimeNanos;
+        setSpeaking(true);
         if (wake != null) {
             wake.onSpeakingStart();
         }
         return true;
+    }
+
+    /**
+     * 告诉渲染器「这一整段她在说话」。
+     *
+     * <p>不能拿嘴型当判据：一句话里的标点、换气、配音的静音段都会让嘴型归 0，
+     * 于是「说到一半」被误判成「她闲着呢」，待机肢体动作就在句子中间起播，
+     * 把待机摆幅从 100% 压到 25% —— 头当场被掰回去，就是用户说的「歪头瞬间变回」。
+     * 标志跟着 {@link #current} 的生命周期走：有下一句就一直是 1，真的没话了才归 0。
+     */
+    private void setSpeaking(boolean on) {
+        if (speakingFlag == on) {
+            return;
+        }
+        speakingFlag = on;
+        if (gl != null) {
+            gl.command(on ? "speaking 1" : "speaking 0");
+        }
     }
 
     /**

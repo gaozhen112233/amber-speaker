@@ -255,6 +255,18 @@ private:
     float trapX_ = 0, trapY_ = 0, trapZ_ = 0;
     bool trapPrimed_ = false;
 
+    /**
+     * 整段说话期间为 true，由 Java 侧用 {@code speaking 1/0} 推。
+     *
+     * <p>为什么不能用 {@link #mouthLevel_} 当判据：嘴型是按「有没有在出字」算的，
+     * 一句话里的标点、换气、配音的静音段都会让它归 0 —— 于是「说话中说一半」会被误判成
+     * 「她闲着呢」，待机肢体动作（大伸懒腰、歪头杀）就在句子中间起播，把待机摆幅从
+     * 100% 压到 25%，头当场被掰回去。2026-11-27 的「歪头瞬间变回」实测抓到的就是这个：
+     * {@code Z 3.8 → -3.6，dt=85ms，待机缩放=0.25，动作=在播}。
+     */
+    bool speaking_ = false;
+
+
     /** 应用侧左右镜像（见 SetFlipX 的注释）。真机屏默认要开。 */
     bool flipX_ = true;
     /** 摆台：NDC 平移 + 缩放倍率（见 SetViewFit）。0,0,1 = 原样。 */
