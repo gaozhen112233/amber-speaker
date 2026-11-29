@@ -14,6 +14,13 @@
 
 </div>
 
+> [!IMPORTANT]
+> **这里没有「下载就能跑」的安装包。** 仓库和 Release 都只含代码——Live2D 模型、Cubism Core、
+> 预录音色都是各自作者的版权作品，不能随包分发。先看 [准备模型](docs/DEPLOY.md#6-准备模型)：
+> 把模型放进 `assets/` 自己编完整包（38MB），或者装 Release 里的
+> [无模型空壳包](https://github.com/gaozhen112233/amber-speaker/releases/latest)（4.3MB）
+> 再把模型放到 `/sdcard/amber/model/`。
+
 一台 1024×600 的屏 + LED 灯带舞台 + 四麦阵列 + PIR 人体感应 + 一颗 MSM8909。  
 原厂放弃项目，只剩蓝牙音箱的功能。这个项目把屏幕接管过来，用 Live2D 渲染一个角色，  
 再把她接到 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 上——于是她能听、会看、会说、能做动作。
