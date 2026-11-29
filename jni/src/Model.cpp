@@ -877,11 +877,15 @@ void Pet::DrainCommands()
     }
     for (const std::string& line : pending)
     {
-        // 一行一条：命令 + 最多四个参数，和桌宠的 Exec 同样的解析方式
-        std::string word[5];
+        // 一行一条：命令 + 参数。**别再用固定 5 个词的数组**——anim 轨道的每个
+        // 关键帧都是独立一个词，「anim 参数 0:0 .4:12 3.6:12 5:0」就有 6 个词，
+        // 原来 word[5] 会把最后一个关键帧（回到 0 的那一帧）直接截掉，
+        // 于是轨道停在倒数第二帧的值上、播到那里就被删，屏上就是一帧硬跳回原位。
+        // 歪一下头「歪一下就回正」的真正原因就在这里，2026-11-30 定位。
+        std::string word[64];
         int count = 0;
         size_t i = 0;
-        while (i < line.size() && count < 5)
+        while (i < line.size() && count < 64)
         {
             while (i < line.size() && line[i] == ' ') i++;
             if (i >= line.size()) break;
