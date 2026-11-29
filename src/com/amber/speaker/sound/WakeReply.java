@@ -2,9 +2,12 @@ package com.amber.speaker.sound;
 
 import com.amber.speaker.Text;
 
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 /**
  * 预录库：延迟敏感的高频短句，提前用她的音色录好打进 APK，命中就直接播，一毫秒都不等 TTS。
@@ -108,7 +111,25 @@ public final class WakeReply {
         }
         String key = Text.trim(text);
         String file = PRERECORDED.get(key);
-        return file == null ? null : "asset://" + file;
+        // 空壳包（build.py --no-model）里 assets 没有 voice/，这时**必须回落到 TTS**：
+        // 返回 asset:// 而文件不存在，Voice 会抛 IOException，表现就是「喊她不应声」。
+        if (file == null || (available != null && !available.contains(file))) {
+            return null;
+        }
+        return "asset://" + file;
+    }
+
+    /** assets/voice/ 里实际有哪些文件；{@code null} 表示还没探测过（按“都在”处理）。 */
+    private static Set<String> available;
+
+    /**
+     * 启动时把 assets/voice/ 的文件清单报进来。
+     *
+     * <p>没有预录库的包（空壳包 / 别人 clone 下来还没录音）会拿到空集合，
+     * 于是所有应答自动走 TTS —— 慢一两秒，但一定有声音，不会静默失败。
+     */
+    public static void setAvailableFiles(Collection<String> names) {
+        available = new HashSet<String>(names);
     }
 
     /**

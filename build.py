@@ -111,13 +111,31 @@ def main():
 
     unsigned = os.path.join(OUT, "unsigned.apk")
     aligned = os.path.join(OUT, "aligned.apk")
-    final = os.path.join(PROJ, "amber-speaker.apk")
+    # --no-model：打「无模型空壳包」。模型的贴图与动作是各自作者的版权作品，不能随 APK
+    # 分发；空壳包只带代码，用户把模型放进 /sdcard/amber/model/ 再重启即可（原生层会从
+    # 文件系统读绝对路径）。两个包的输出文件名不同，不会互相覆盖。
+    shell_only = "--no-model" in sys.argv
+    final = os.path.join(PROJ, "amber-speaker-shell.apk" if shell_only else "amber-speaker.apk")
+    assets_dir = os.path.join(PROJ, "assets")
+    if shell_only:
+        assets_dir = os.path.join(OUT, "assets_shell")
+        os.makedirs(assets_dir)
+        for name in sorted(os.listdir(os.path.join(PROJ, "assets"))):
+            if name.startswith("model") or name == "voice":
+                continue
+            src = os.path.join(PROJ, "assets", name)
+            dst = os.path.join(assets_dir, name)
+            if os.path.isdir(src):
+                shutil.copytree(src, dst)
+            else:
+                shutil.copy2(src, dst)
+        print("    空壳包 assets：%s" % ", ".join(sorted(os.listdir(assets_dir))), flush=True)
 
     print("\n[1/6] aapt2 link", flush=True)
     sh([os.path.join(BT, tool("aapt2")), "link",
         "-o", unsigned,
         "-I", AJAR,
-        "-A", os.path.join(PROJ, "assets"),      # 模型：moc3 + 贴图 + 表情 + 动作（19MB）
+        "-A", assets_dir,                        # 模型：moc3 + 贴图 + 表情 + 动作（19MB）
         "--manifest", os.path.join(PROJ, "AndroidManifest.xml"),
         "--min-sdk-version", "21",
         "--target-sdk-version", "30",

@@ -41,6 +41,7 @@ import com.amber.speaker.sensor.Touch;
 import com.amber.speaker.sound.Voice;
 import com.amber.speaker.sound.WakeReply;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.List;
 
@@ -73,6 +74,12 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
             { "樱花", "model_sakura/" },
             { "樱花miku", "model_sakura/" },
     };
+
+    /**
+     * 包外模型目录的根：无模型空壳包（不含 assets/model*）从这里加载，子目录名与 assets 里一致。
+     * 例如 {@code /sdcard/amber/model/}、{@code /sdcard/amber/model_miku/}。
+     */
+    private static final String EXTERNAL_MODEL_ROOT = "/sdcard/amber";
 
     private SubtitleView view;
     private GlSurface gl;
@@ -295,11 +302,14 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         final boolean bare = getIntent() != null && getIntent().getBooleanExtra("bare", false);
         // 上次选的模型。存的是 assets 目录名而不是「第几个」：以后往里加模型
         // 只要目录名字对得上就能用，不用再改一次映射表。
-        // 目录被删掉（换了 APK）时 resolveModelDir 返回 null，退回默认的大肥鱼。
+        // 空壳包（不含模型）时这里会一路 null —— 不是错误，是正常的「还没放模型」，
+        // 屏幕角落给她留一行提示，别让它表现成「黑屏 + 卡住」。
         final String savedModel = getSharedPreferences("amber", MODE_PRIVATE)
                 .getString("model_dir", GlSurface.DEFAULT_MODEL);
-        final String startModel = resolveModelDir(savedModel) == null
-                ? GlSurface.DEFAULT_MODEL : resolveModelDir(savedModel);
+        String resolvedModel = resolveModelDir(savedModel);
+        if (resolvedModel == null) resolvedModel = resolveModelDir(GlSurface.DEFAULT_MODEL);
+        final boolean noModel = resolvedModel == null;
+        final String startModel = noModel ? GlSurface.DEFAULT_MODEL : resolvedModel;
         gl = new GlSurface(this, renderScale, opaque, bare, startModel);
         // 摆台：模型在画面里的大小和位置，每个模型存一份（见 applyFit）。
         // 必须紧跟着建完就下发 —— 原生层是新建的，不推一次就是 0,0,1。
@@ -311,6 +321,23 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         root.addView(view, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
+        if (noModel) {
+            // 空壳包第一次开机：告诉她模型放哪儿。一直挂着不淡出，放了模型重启才消失。
+            view.show("还没有模型：把模型文件夹放到 " + EXTERNAL_MODEL_ROOT + "/model/（要有 index.txt），"
+                    + "再重启我。");
+            Log.w(TAG, "没有可用模型：assets 与 " + EXTERNAL_MODEL_ROOT + " 下都没找到");
+        }
+
+        // 预录库探测：空壳包和「clone 下来还没录音」的包这里会拿到空集合，
+        // 于是唤醒应答自动回落到 TTS —— 慢一两秒，但不会静默失败。
+        try {
+            final String[] voices = getAssets().list("voice");
+            WakeReply.setAvailableFiles(voices == null
+                    ? java.util.Collections.<String>emptyList() : java.util.Arrays.asList(voices));
+        } catch (IOException e) {
+            Log.w(TAG, "列 assets/voice 失败：" + e.getMessage());
+            WakeReply.setAvailableFiles(java.util.Collections.<String>emptyList());
+        }
 
         // 副屏：视频走同一块 GL 画布（外部纹理），所以透明背景和镜像都天然一致
         video = new VideoStage(this);
@@ -1261,14 +1288,16 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         if (value == null) return null;
         final String name = value.trim();
         if (name.length() == 0) return null;
+        String bare = name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
+        // 别名先换成目录名（"miku" → model_miku），再统一去两处找 —— 不能直接把别名里的
+        // 路径返回出去：空壳包里 assets 根本没有 model*，那样换了模型也加载不出来。
         for (String[] pair : MODEL_ALIASES) {
-            if (pair[0].equalsIgnoreCase(name)) return pair[1];
+            if (pair[0].equalsIgnoreCase(name)) {
+                bare = pair[1].substring(0, pair[1].length() - 1);
+                break;
+            }
         }
-        // 也接受直接写目录名（model_miku / model_miku/），这样往里加模型不必改这张表。
-        // 注意比较时要去掉末尾斜杠：SharedPreferences 里存的是带斜杠的（"model_miku/"），
-        // 而 assets.list() 返回的是不带斜杠的，直接比会永远不相等 ——
-        // 表现就是「换了模型，重启又变回大肥鱼」，而且看不出哪里错了。
-        final String bare = name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
+        if (bare.length() == 0) return null;
         try {
             final String[] tops = getAssets().list("");
             for (String top : tops) {
@@ -1276,6 +1305,13 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
             }
         } catch (IOException e) {
             Log.w(TAG, "列 assets 失败：" + e.getMessage());
+        }
+        // 包外：无模型空壳包把模型放在 /sdcard/amber/<目录名>/。
+        // 用 index.txt 判断「这是不是一个模型」，免得空目录也让 UI 显示换模型成功。
+        // 返回绝对路径（首字符 '/'）——原生层看到它就改走文件系统。
+        final File outside = new File(EXTERNAL_MODEL_ROOT, bare);
+        if (new File(outside, "index.txt").isFile()) {
+            return outside.getAbsolutePath() + "/";
         }
         return null;
     }

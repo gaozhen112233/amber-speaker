@@ -288,6 +288,29 @@ python tools/pack_models.py
 
 想要「断网也能应声」，只能选第 1 种。
 
+### 6.5 无模型空壳包（`--no-model`）
+
+模型的贴图与动作是各自作者的版权作品，**不能随 APK 分发**。所以除了「自己编完整包」，
+还可以打一个不含模型的空壳包，把模型放到设备存储里：
+
+```bash
+python build.py --no-model        # 产物：amber-speaker-shell.apk（约 4.3 MB，完整包是 38 MB）
+adb install -r amber-speaker-shell.apk
+adb push assets/model /sdcard/amber/     # 目录名保持 model（或 model_miku / model_sakura）
+adb shell am start -n com.amber.speaker/.MainActivity
+```
+
+- 模型必须自带 `index.txt`（就是 `assets/model/index.txt` 那一份）；没有它会被判定为「不是模型」。
+- 目录名与包内一致：`/sdcard/amber/model/`、`/sdcard/amber/model_miku/`、`/sdcard/amber/model_sakura/`，
+  `/control {"action":"model","value":"miku"}` 这类别名照旧能用。
+- 找不到模型时不会崩，屏幕上留一行提示：
+  `还没有模型：把模型文件夹放到 /sdcard/amber/model/（要有 index.txt），再重启我。`
+- 原理解释：原生层的 `Assets` 看到路径首字符是 `/` 就走文件系统，其余走 APK assets——
+  同一份加载代码同时支持「包内」和「包外」。
+- 空壳包**不含** `assets/voice/` 的预录音（同上，音色属个人素材）。启动时会探测
+  `assets/voice/` 里有几支文件，命中不了就**自动回落到 TTS**（慢 1~2 秒，但一定有声音）。
+  想要「断网也能应声」，按 §6.4 自己录好后仍打进完整包。
+
 ---
 
 ## 7. 编译与安装
