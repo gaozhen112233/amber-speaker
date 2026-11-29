@@ -48,6 +48,18 @@ final class SubtitleView extends View {
     private static final int MAX_LINES = 6;
 
     /**
+     * 气泡**靠角色那一侧**的边缘，占屏幕宽的比例（横屏生效）。
+     *
+     * <p>0.66 是照真机量的：1024x600 那块屏上她站在中间，尾巴往右扫到 0.65 左右。
+     * 换模型（miku 是 0.91 缩放、还往左偏 0.12）或者调了摆台之后，用
+     * {@code /control {"action":"anchor","value":"0.7"}} 现场推一下，不用重编。
+     */
+    private float anchor = 0.66f;
+
+    /** 尾巴尖到气泡底边那道缝，按屏宽给：这就是「离角色的固定距离」。 */
+    private static final float ANCHOR_GAP = 0.015f;
+
+    /**
      * 左上角调试信息（「已收 N 〔〕全部认识」）的开关。默认关——正式画面不需要它。
      * 真机排障时临时设成 {@code true}，看是「没收到」还是「收到了没显示」。
      */
@@ -208,6 +220,16 @@ final class SubtitleView extends View {
         invalidate();
     }
 
+    /** 气泡钉在角色的哪个比例上（横屏生效）。真机上推位置用，不用重编 APK。 */
+    void setAnchor(float frac) {
+        float clamped = Math.max(0.2f, Math.min(0.95f, frac));
+        if (Math.abs(clamped - anchor) < 0.0005f) {
+            return;
+        }
+        anchor = clamped;
+        invalidate();
+    }
+
     // ---------------------------------------------------------------- 绘制
 
     @Override
@@ -303,8 +325,37 @@ final class SubtitleView extends View {
         // 字号跟着屏幕走，不写死像素：音响是 480x800 左右的屏，手机是 1920x1080，
         // 写死的字号在其中一个上必然错。
         float size = Math.max(17f, Math.min(width * 0.055f, height * 0.045f));
-        // 竖屏时她会占满宽度，气泡只能窄一点；横屏右侧那块空地宽得多
-        float maxText = width * (width >= height ? 0.28f : 0.40f);
+
+        // 桌宠的比例：左右 1.2 / 0.93，上下 0.93，行高 1.47，圆角 1.6
+        float padLeft = size * 1.2f;
+        float padTop = size * 0.93f;
+        float padOther = size * 0.93f;
+        lineHeight = size * 1.47f;
+        float radius = size * 1.6f;
+
+        // ★ 2026-11-29 改：气泡钉在角色身上，不再钉屏幕边框。
+        //
+        // 原来的写法是 right = width - margin、left = right - boxWidth：**右边缘固定**、
+        // 宽度跟着文字缩，于是「嗯。」这种短句整个往右飘，而尾巴长在左边、朝她指 ——
+        // 句子越短，尾巴离她越远。反过来才对：left（靠她那一侧）钉死在她轮廓外沿 +
+        // 固定间隙，气泡朝屏幕外侧长。
+        //
+        // 只在横屏启用：横屏她占中间、右边是空地；竖屏她占满宽度，仍走原来那套窄气泡。
+        final float baseMaxText = width * (width >= height ? 0.28f : 0.40f);
+        boolean anchored = width >= height;
+        float nearEdge = width * anchor;
+        float right = width - margin;
+        float maxText = baseMaxText;
+        if (anchored) {
+            // 钉住之后气泡能用的宽度 = 左边缘到右侧留白，再扣掉左右内边。
+            // 不够用就退回右对齐，别把一句话挤成一列字。
+            float usable = right - (nearEdge + width * ANCHOR_GAP) - padLeft - padOther;
+            if (usable >= size * 5f) {
+                maxText = Math.min(baseMaxText, usable);
+            } else {
+                anchored = false;
+            }
+        }
 
         fill.setTextSize(size);
         wrap(size, maxText);
@@ -313,13 +364,6 @@ final class SubtitleView extends View {
             fill.setTextSize(size);
             wrap(size, maxText);
         }
-
-        // 桌宠的比例：左右 1.2 / 0.93，上下 0.93，行高 1.47，圆角 1.6
-        float padLeft = size * 1.2f;
-        float padTop = size * 0.93f;
-        float padOther = size * 0.93f;
-        lineHeight = size * 1.47f;
-        float radius = size * 1.6f;
 
         float widest = 0;
         for (int[] span : spans) {
@@ -339,8 +383,20 @@ final class SubtitleView extends View {
         float boxWidth = Math.min(maxText + padLeft + padOther, widest + padLeft + padOther);
         float boxHeight = visible * lineHeight + padTop + padOther;
 
-        float right = width - margin;
-        float left = right - boxWidth;
+        // 钉住靠她那一侧（尾巴在这边）：短句不会再把气泡推远，只会让它变窄。
+        float left;
+        if (anchored) {
+            left = nearEdge + width * ANCHOR_GAP;
+            if (left + boxWidth > right) {
+                left = right - boxWidth;
+            }
+        } else {
+            left = right - boxWidth;
+        }
+        // ★ 实际右边缘由「文字宽度」决定，不是屏幕右边距。
+        //   2026-11-30 踩过：只把 left 钉住了、这一行还留着 width - margin，
+        //   于是短句被拉成一长条、右边一大片空白（看着像宽度不跟着文字变了）。
+        right = left + boxWidth;
         float top = height * 0.13f;
         if (top + boxHeight > height - margin) {
             top = Math.max(margin, height - margin - boxHeight);
@@ -372,7 +428,20 @@ final class SubtitleView extends View {
         textLeft = left + padLeft;
         textRight = right - padOther;
         textTop = top + padTop;
+
+        // 排版的落点只在明显变化时记一行：气泡到底多宽、钉在哪、现在什么锚点。
+        // 屏上那层 screencap 抓不到（见 overlay 命令的注释），只能靠这几个数字核对。
+        if (Math.abs(boxWidth - loggedWidth) > 2f || Math.abs(left - loggedLeft) > 2f) {
+            loggedWidth = boxWidth;
+            loggedLeft = left;
+            android.util.Log.d("AmberCue", String.format(java.util.Locale.US,
+                    "气泡 w=%.0f left=%.0f right=%.0f 字数=%d anchor=%.2f 钉住=%s",
+                    boxWidth, left, left + boxWidth, full.length(), anchor, anchored ? "是" : "否"));
+        }
     }
+
+    private float loggedWidth = -1;
+    private float loggedLeft = -1;
 
     private void drawWords(Canvas canvas, int width) {
         float size = fill.getTextSize();

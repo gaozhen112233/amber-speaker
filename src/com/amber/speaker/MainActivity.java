@@ -1404,6 +1404,17 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
                     Log.i(TAG, "字幕层 " + (show ? "显示" : "隐藏"));
                     return;
                 }
+                // 气泡贴角色的水平位置（0~1，横屏生效）。真机上推一下就知道离她多远合适，
+                // 不必为了 1% 的差别反复重编 APK。
+                if ("anchor".equals(action)) {
+                    try {
+                        view.setAnchor(Float.parseFloat(value));
+                        Log.i(TAG, "气泡锚点 " + value);
+                    } catch (NumberFormatException e) {
+                        view.show("锚点要数字（0~1）：" + value);
+                    }
+                    return;
+                }
                 if ("display".equals(action)) {
                     boolean off = "off".equals(value);
                     boolean on = "on".equals(value);
