@@ -138,9 +138,7 @@ def main():
         "-A", assets_dir,                        # 模型：moc3 + 贴图 + 表情 + 动作（19MB）
         "--manifest", os.path.join(PROJ, "AndroidManifest.xml"),
         "--min-sdk-version", "21",
-        "--target-sdk-version", "30",
-        "--version-code", "1",
-        "--version-name", "0.2"])
+        "--target-sdk-version", "30"])
 
     print("\n[2/6] javac (Java 8 字节码)", flush=True)
     srcs = []
