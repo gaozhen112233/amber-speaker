@@ -1,0 +1,5 @@
+name: astrbot_plugin_tool_gate
+desc: 按需挂载工具——闲聊时不挂重型工具（点单/手机控制/浏览器），只在消息命中关键词时才挂，省 token 又不丢上下文
+version: 0.1.0
+author: gaozhen
+repo: https://github.com/gaozhen112233/amber-speaker

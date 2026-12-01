@@ -1396,7 +1396,10 @@ class AmberSpeakerPlatform(Platform):
                     # 只有半数帧能过阈值，累计会掉到 400 上下；「现在几点」这种四字短句
                     # 贴着 400 也常差几十毫秒。设备端已经加了「连续 2 帧才算人声 +
                     # 最长连续人声 ≥160ms 的稀疏噪声闸门」，这里可以再放宽一点。
-                    "/listen?max=%d&need=350" % self.listen_window,
+                    # need=250（原 350）：真机 00:00 那次「峰值 10210 / 有声 340ms」就差 10 毫秒，
+                    # 被判成「不够长」整句丢掉——人明明说了一句完整的话。
+                    # 稀疏噪声闸门（跨度太长 + 有声占比 <20% + 无连续 160ms）还在，电视声拦得住。
+                    "/listen?max=%d&need=250" % self.listen_window,
                     timeout=self.listen_window + 20,
                 )
             except asyncio.CancelledError:

@@ -46,6 +46,29 @@ public final class PresenceWatch {
     private static final long CHECK_INTERVAL_MS = 20000;
 
     /**
+     * 时间看门狗：只按「多久没有证据」判离开，<b>完全不依赖摄像头</b>。
+     *
+     * <p>为什么要它：判离开原本只发生在摄像头确认的回调里（{@link #reevaluate()}）。
+     * 一旦周期确认没跑起来（相机被视线追踪/识物占住、某次确认失败、或者流程没接上），
+     * {@code present} 就永远停在 true —— 再也没有「人走近」的上升沿，走近唤醒整条链路死掉。
+     * 2026-12-01 真机就是这么失效的：{@code present:true, presence_s:382}，日志里一条
+     * 「稳定判定」都没有。
+     *
+     * <p>现在把它拆出来：状态只由时间戳决定，任何一路证据（PIR/人脸/说话/按键）都能续命，
+     * 超时自动翻 false。摄像头从此只是「加分项」，坏了也不影响主判定。
+     */
+    private static final long TICK_MS = 5000;
+
+    /**
+     * 「重新出现」的门槛：PIR 这次运动之前，如果已经安静了这么久（没有任何证据），
+     * 才算「人回来了」；否则只是人一直在旁边动了一下。
+     *
+     * <p>为什么不能只按「距上次打招呼」判：那样人坐在沙发上偶尔挪一下，也会隔一阵
+     * 被当成「你回来啦」。真正的判据是<b>之前安静了多久</b>——安静过才叫回来。
+     */
+    private static final long REAPPEAR_AFTER_MS = 60000;
+
+    /**
      * 连续这么久都没有「运动 / 人脸」信号，判「人走了」。
      *
      * <p>60 秒太短：人坐着不动、又恰好没正对摄像头时，三轮确认都看不到脸就判离开，
@@ -83,6 +106,23 @@ public final class PresenceWatch {
         @Override
         public void run() {
             scheduleCheck();
+        }
+    };
+
+    /** 纯时间看门狗：不碰摄像头，只负责「超时判离开」。 */
+    private final Runnable tickTask = new Runnable() {
+        @Override
+        public void run() {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (!present) {
+                return;
+            }
+            if (lastSeenAt >= 0 && now - lastSeenAt >= ABSENT_AFTER_MS) {
+                Log.i(TAG, "超时判离开：已有 " + (now - lastSeenAt) / 1000 + " 秒没有「有人在」的证据");
+                setPresent(false);
+                return;
+            }
+            main.postDelayed(tickTask, TICK_MS);
         }
     };
 
@@ -125,6 +165,28 @@ public final class PresenceWatch {
             return;
         }
         // 已持续在场：这次只是「还在活动」的刷新，周期确认照常跑（若在确认中则不重复）。
+    }
+
+    /**
+     * PIR 运动，并告诉调用方「这次算不算人重新出现」。
+     *
+     * <p>判据是<b>这次运动之前安静了多久</b>（{@link #REAPPEAR_AFTER_MS}），不是
+     * 「距上次唤醒多久」。人一直在旁边动一下，之前几秒~几十秒就有证据，返回 false；
+     * 真离开过一阵再回来，间隔远大于门槛，返回 true。
+     *
+     * <p>这个判据不会锁死：读的是时间戳，每次都会被刷新，没有可卡住的状态位。
+     *
+     * @return true 表示「安静了一阵之后的第一次运动」，值得做走近唤醒
+     */
+    public synchronized boolean onMotionArrival() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        // lastSeenAt < 0 表示还没有任何证据（刚启动/刚 stop）——按「刚出现」处理。
+        long gap = lastSeenAt < 0 ? Long.MAX_VALUE : now - lastSeenAt;
+        boolean arrival = gap >= REAPPEAR_AFTER_MS;
+        Log.i(TAG, "PIR 运动：距上次证据 " + (gap == Long.MAX_VALUE ? "∞" : gap / 1000 + " 秒")
+                + (arrival ? " → 判定为重新出现" : " → 只是活动了一下"));
+        onMotion();
+        return arrival;
     }
 
     /**
@@ -196,9 +258,15 @@ public final class PresenceWatch {
             listener.onPresence(near);
         }
         if (!near) {
-            // 人离开：停掉周期确认。
+            // 人离开：停掉周期确认和看门狗。
             main.removeCallbacks(checkTask);
+            main.removeCallbacks(tickTask);
             checking = false;
+        } else {
+            // 进入在场：看门狗立刻跑起来。它是纯时间的，不依赖摄像头，
+            // 保证「即使一次确认都没成功」也能在 ABSENT_AFTER_MS 后翻回 false。
+            main.removeCallbacks(tickTask);
+            main.postDelayed(tickTask, TICK_MS);
         }
         // 进入在场时<b>不</b>在这里开摄像头（scheduleCheck），那是走近唤醒确认的活；
         // 由调用方在走近确认结束后调 startConfirming() 启动周期确认。
@@ -283,6 +351,7 @@ public final class PresenceWatch {
      */
     public synchronized void stop() {
         main.removeCallbacks(checkTask);
+        main.removeCallbacks(tickTask);
         checking = false;
         if (present) {
             setPresent(false);

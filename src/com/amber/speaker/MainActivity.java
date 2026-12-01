@@ -273,6 +273,18 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
      */
     private volatile boolean sensorOnFlag = true;
 
+    /**
+     * 上一次「走近唤醒」的时刻，以及两次之间至少要隔多久。
+     *
+     * <p>走近唤醒原本只在 {@code PresenceWatch} 判出「人重新出现」的上升沿时才触发。
+     * 那条路依赖 present 从 false 翻到 true，而 present 的翻转又依赖摄像头周期确认——
+     * 确认一旦没跑，present 卡死在 true，走近唤醒就永久失效（2026-12-01 真机事故）。
+     * 这里加一条独立通道：PIR 一有上升沿，只要距上次走近超过 90 秒就直接打招呼，
+     * 不再依赖任何在场状态。90 秒是为了压掉 PIR 连发（人走动时会连报好几次）。
+     */
+    private long lastProximityWakeAt = 0;
+    private static final long PROXIMITY_GAP_MS = 90000;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -483,20 +495,14 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         presenceWatch = new PresenceWatch(new PresenceWatch.Listener() {
             @Override
             public void onPresence(final boolean near) {
-                // 稳定在场信号喂状态机；返回 true 表示「人重新出现」的上升沿，值得走近唤醒。
+                // 稳定在场信号喂状态机（在场搭话靠它计时）；返回 true 表示「人重新出现」。
                 final boolean approach = wake.onPresence(near);
                 if (near && approach && sensorOnFlag) {
-                    // 人重新出现 → 直接走近唤醒（不再摄像头二次确认）。熄屏时人体感应关，这里再挡一道。
-                    // 说明：之前「靠近没反应」的一大根因是「5 秒内必须正对摄像头才认」，太苛刻，
-                    // 人走近时脸常常没对准 → 被当「不是人」丢弃。用户定案：去掉人脸确认，直接应声。
-                    main.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            wake.onWake("", WakeState.SOURCE_PROXIMITY);
-                        }
-                    });
-                    // 走近唤醒之后也要把「在场」周期确认跑起来：去掉人脸确认后，周期确认的启动
-                    // 只剩这一处了。确认是 FaceConfirm 幂等的，会自己避开唤醒态 GazeTracker 的摄像头。
+                    // 注意：走近唤醒**不在这里**做了。
+                    // present 的翻转只代表「摄像头确认到人」，人一直在旁边动一下也会翻，
+                    // 在这里唤醒就会「动一下就打招呼」。真正的走近判据是 PIR 那条独立通道
+                    // （看这次运动之前安静了多久），见 HumSensor 的回调。
+                    // 这里只负责把周期确认接上，供在场搭话计时用。
                     presenceWatch.startConfirming();
                 } else if (near && !approach) {
                     // 已持续在场（非上升沿）：确保周期确认在跑，为「在场搭话」计时兜底。
@@ -521,9 +527,23 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
             @Override
             public void onPresence(final boolean near) {
                 if (near && sensorOnFlag) {
-                    // PIR 检测到运动 → 刷新「在场」。是否触发走近/搭话由 PresenceWatch 判定。
-                    // 熄屏休眠时人体感应是关的，这里再挡一道，别让凌晨的走动把在场计时打开。
-                    presenceWatch.onMotion();
+                    // 先问一句「这次算不算重新出现」——判据是这次运动之前安静了多久，
+                    // 不是「距上次打招呼多久」。人一直在旁边动一下不该被当成回来。
+                    final boolean arrival = presenceWatch.onMotionArrival();
+                    final long now = SystemClock.elapsedRealtime();
+                    if (arrival && now - lastProximityWakeAt >= PROXIMITY_GAP_MS) {
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                // 返回 true 才算真的唤醒了（说话中/冷却中会返回 false，
+                                // 这时不更新时刻，下一次 PIR 还能再试）。
+                                if (wake.onWake("", WakeState.SOURCE_PROXIMITY)) {
+                                    lastProximityWakeAt = SystemClock.elapsedRealtime();
+                                    presenceWatch.startConfirming();
+                                }
+                            }
+                        });
+                    }
                 }
             }
         });
