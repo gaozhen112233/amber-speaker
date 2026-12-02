@@ -273,17 +273,16 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
      */
     private volatile boolean sensorOnFlag = true;
 
-    /**
-     * 上一次「走近唤醒」的时刻，以及两次之间至少要隔多久。
-     *
-     * <p>走近唤醒原本只在 {@code PresenceWatch} 判出「人重新出现」的上升沿时才触发。
-     * 那条路依赖 present 从 false 翻到 true，而 present 的翻转又依赖摄像头周期确认——
-     * 确认一旦没跑，present 卡死在 true，走近唤醒就永久失效（2026-12-01 真机事故）。
-     * 这里加一条独立通道：PIR 一有上升沿，只要距上次走近超过 90 秒就直接打招呼，
-     * 不再依赖任何在场状态。90 秒是为了压掉 PIR 连发（人走动时会连报好几次）。
-     */
+    /** 上一次「走近唤醒」的时刻（只在真的唤醒了才更新，被拒不算）。 */
     private long lastProximityWakeAt = 0;
-    private static final long PROXIMITY_GAP_MS = 90000;
+    /**
+     * 两次「走近打招呼」之间至少隔 5 分钟。
+     *
+     * <p>主判据是 {@code present} 从 false 翻 true（真离开过再回来）。这个冷却只是兜底：
+     * 摄像头坏了、或者人反复进出画面时，别让她每半分钟喊一次「你来啦」。
+     * 原来 90 秒，实测太密（2026-12-02「一直触发」）。
+     */
+    private static final long PROXIMITY_GAP_MS = 300000;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

@@ -60,15 +60,6 @@ public final class PresenceWatch {
     private static final long TICK_MS = 5000;
 
     /**
-     * 「重新出现」的门槛：PIR 这次运动之前，如果已经安静了这么久（没有任何证据），
-     * 才算「人回来了」；否则只是人一直在旁边动了一下。
-     *
-     * <p>为什么不能只按「距上次打招呼」判：那样人坐在沙发上偶尔挪一下，也会隔一阵
-     * 被当成「你回来啦」。真正的判据是<b>之前安静了多久</b>——安静过才叫回来。
-     */
-    private static final long REAPPEAR_AFTER_MS = 60000;
-
-    /**
      * 连续这么久都没有「运动 / 人脸」信号，判「人走了」。
      *
      * <p>60 秒太短：人坐着不动、又恰好没正对摄像头时，三轮确认都看不到脸就判离开，
@@ -170,21 +161,27 @@ public final class PresenceWatch {
     /**
      * PIR 运动，并告诉调用方「这次算不算人重新出现」。
      *
-     * <p>判据是<b>这次运动之前安静了多久</b>（{@link #REAPPEAR_AFTER_MS}），不是
-     * 「距上次唤醒多久」。人一直在旁边动一下，之前几秒~几十秒就有证据，返回 false；
-     * 真离开过一阵再回来，间隔远大于门槛，返回 true。
+     * <p>判据是 {@code !present}：<b>之前已经被判定离开过</b>，这次运动才算「回来」。
+     * 这是唯一准确的判据——「距上次证据多久」那条是错的（2026-12-02 踩过）：
+     * 人坐在旁边、摄像头每 20 秒确认一次，时间戳一直在刷新；只要他离开画面 60 秒
+     * 又动一下，就被判成「刚回来」，于是每 90 秒喊一次「你来啦」。
      *
-     * <p>这个判据不会锁死：读的是时间戳，每次都会被刷新，没有可卡住的状态位。
+     * <p>现在 present 由时间看门狗保证会翻 false（{@link #tickTask}，180 秒无证据），
+     * 所以用回这个判据也不会再卡死：
+     * <ul>
+     *   <li>人一直在旁边 → present 持续 true → 动一下不算回来；</li>
+     *   <li>真走了（180 秒没有任何证据）→ present 翻 false → 回来时第一次 PIR 触发；</li>
+     *   <li>摄像头坏了 → 照样 180 秒翻 false，不依赖它。</li>
+     * </ul>
      *
-     * @return true 表示「安静了一阵之后的第一次运动」，值得做走近唤醒
+     * @return true 表示「之前判过离开，这是回来的第一下」
      */
     public synchronized boolean onMotionArrival() {
+        boolean arrival = !present;
         long now = android.os.SystemClock.elapsedRealtime();
-        // lastSeenAt < 0 表示还没有任何证据（刚启动/刚 stop）——按「刚出现」处理。
-        long gap = lastSeenAt < 0 ? Long.MAX_VALUE : now - lastSeenAt;
-        boolean arrival = gap >= REAPPEAR_AFTER_MS;
-        Log.i(TAG, "PIR 运动：距上次证据 " + (gap == Long.MAX_VALUE ? "∞" : gap / 1000 + " 秒")
-                + (arrival ? " → 判定为重新出现" : " → 只是活动了一下"));
+        Log.i(TAG, "PIR 运动：" + (arrival ? "之前判过离开（" + (lastSeenAt < 0 ? "∞"
+                : (now - lastSeenAt) / 1000 + " 秒无证据") + "）→ 算重新出现"
+                : "人还在场（present=true）→ 只是活动了一下"));
         onMotion();
         return arrival;
     }
