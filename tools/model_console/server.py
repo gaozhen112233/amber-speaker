@@ -483,9 +483,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:                                  # noqa: BLE001
                 return self._json({"ok": False, "error": str(e)}, 502)
         if path == "/api/settings":
-            # 行为类设置（作息 / 定时播报 / 在场搭话 / 接话窗口 / 视线跟随）
+            # 行为类设置（作息 / 定时播报 / 在场搭话 / 接话窗口 / 视线跟随 / VAD 门槛）
             try:
                 return self._json(device_get("/settings", timeout=10))
+            except Exception as e:                                  # noqa: BLE001
+                return self._json({"ok": False, "error": str(e)}, 502)
+        if path == "/api/lines":
+            # 预录台词库：哪些台词是本地预录的、文件名、文件在不在包里
+            try:
+                return self._json(device_get("/lines", timeout=10))
             except Exception as e:                                  # noqa: BLE001
                 return self._json({"ok": False, "error": str(e)}, 502)
         if path == "/api/info":

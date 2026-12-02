@@ -328,12 +328,13 @@ public final class Listener {
                     // 人轻声说话都过不去。实测客厅底噪 40~80，有电视 150~250。
                     floor = Math.max(40.0, Math.min(150.0, sorted[0]));
                 }
-                // 绝对值下限 180（原 250）：真机 00:05 那次「峰值 5611 / 整段 2780ms /
-                // 只认了 420ms 有声」，说明正常说话的能量就卡在 250~400 这条线上，
-                // 一半帧过阈值、一半不过，攒出来只有零点几秒，整句被判「没说话」。
-                // 180 比客厅底噪（40~150）高，还能挡住呼吸和空调；电视声靠后面的
-                // 稀疏噪声闸门（跨度太长 + 有声占比 <20% + 无连续 160ms）拦，不靠这个阈值。
-                final double threshold = Math.max(180.0, Math.max(floor * 1.6, floor + 35));
+                // 绝对值下限可调（设置项 vad_threshold，默认 180）。
+                // 真机 00:05 那次「峰值 5611 / 整段 2780ms / 只认了 420ms 有声」，
+                // 说明正常说话的能量就卡在 250~400 这条线上，一半帧过、一半不过。
+                // 现在默认 180：比客厅底噪（40~150）高，还能挡住呼吸和空调；
+                // 电视声靠后面的稀疏噪声闸门（跨度太长 + 占比 <20% + 无连续 160ms）拦。
+                final double floorLimit = Math.max(80.0, com.amber.speaker.Settings.vadThreshold());
+                final double threshold = Math.max(floorLimit, Math.max(floor * 1.6, floor + 35));
 
                 if (rms > threshold) {
                     run++;

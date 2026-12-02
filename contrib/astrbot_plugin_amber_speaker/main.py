@@ -1534,6 +1534,14 @@ class AmberSpeakerPlatform(Platform):
                     rest = rest[len(sep):].strip()
             rest = rest.strip()
 
+        # 唤醒词后面只剩一个字（典型：「啡鱼咖」→ 唤醒词「啡鱼」+ 残字「咖」）：
+        # 这不是一句话，是识别器从噪声里抠出来的碎片。以前会把它当用户输入送进大模型，
+        # 于是她回一句「只听到一个咖字」——用户看到的是莫名其妙的复读（2026-12-02 实测）。
+        # 这里降级成「只喊了名字」：应一声就够了，不编内容。
+        if rest and not has_content(rest, 2):
+            logger.info("[音箱] 唤醒词后只剩残字（%r），只当她应了一声", rest[:8])
+            rest = ""
+
         if not rest:
             # 只喊了名字：设备应一声（预录的「小鱼在的」），下一句才算正式开口
             logger.info("[音箱] 只喊了名字：%s", keyword)

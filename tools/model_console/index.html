@@ -52,11 +52,21 @@
 
   /* ---------- 布局 ---------- */
   .layout {
-    display: grid; grid-template-columns: minmax(0, 1fr) 384px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 18px; padding: 18px 20px 80px; align-items: start;
     max-width: 1600px; margin: 0 auto;
   }
   @media (max-width: 1100px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+  /* 2026-12-02 定案：三竖排。每张卡片只在自己那一列里上下排，不跨列、不留空洞。
+     列宽等分；右列带 .side 类，参数行在这里收紧（名字列 112px）。 */
+  .layout { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .layout > .col {
+    display: flex; flex-direction: column; gap: 14px; min-width: 0;
+  }
+  .col > .card + .card { margin-top: 0; }
+  @media (max-width: 1500px) { .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 1000px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 
   .card {
     background: var(--card); border: 1px solid var(--border);
@@ -290,6 +300,31 @@
     font-family: var(--mono); background: rgba(0,0,0,.35); padding: 1px 6px; border-radius: 5px;
   }
   label.chip { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+
+  /* ---------- 2026-12-02 右栏收窄后的紧凑参数行 ---------- */
+  .side .p { padding: 2px 6px; }
+  .side .p-row { grid-template-columns: 112px minmax(46px, 1fr) 40px auto; gap: 6px; }
+  .side .p-name { font-size: 10.6px; }
+  .side .p-val { font-size: 11px; }
+  .side .group-body { padding: 2px 8px 10px; }
+
+  /* 固定台词库列表 */
+  .lines { margin-top: 8px; max-height: 340px; overflow: auto; }
+  .lines .ln {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
+    align-items: center; padding: 4px 6px; border-radius: 6px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .lines .ln:hover { background: #fafbfc; }
+  .lines .ln .t { font-size: 12.5px; color: #374151; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lines .ln .f { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+  .lines .ln.miss .t { color: #b0b6bd; text-decoration: line-through; }
+  .lines .ln.miss .f { color: var(--accent); }
+
+  /* 右栏窄：参数卡片的标题行放不下「搜索 + 两个按钮」，改成标题一行、工具条一行 */
+  .side .card-head { flex-wrap: wrap; }
+  .side .card-head .toolbar { width: 100%; margin-left: 0 !important; margin-top: 6px; }
+  .side .card-head .search { flex: 1 1 auto; min-width: 0; }
 </style>
 </head>
 <body>
@@ -302,25 +337,9 @@
 
 <div class="layout">
 
-  <!-- 左：参数 -->
-  <div>
-    <div class="card">
-      <div class="card-head">
-        参数
-        <span class="hint" id="paramCount">—</span>
-        <div class="toolbar" style="margin-left:auto">
-          <input class="search" id="search" placeholder="搜参数名，如 eye / breath / angle">
-          <button id="readback" title="经 adb 读设备上每个参数的当前值">从设备回读</button>
-          <button id="resetAll" class="danger">全部松手</button>
-        </div>
-      </div>
-      <div id="groups"></div>
-    </div>
-  </div>
-
-  <!-- 右：模型 / 摆台 / 姿势 / 表情 / 动作 / 命令台 -->
-  <div>
-    <div class="card">
+  <!-- 左：模型 / 位置 / 姿势 / 表情 / 动作 / 道具 -->
+  <div class="col">
+<div class="card">
       <div class="card-head">模型 <span class="hint" id="modelHint">—</span></div>
       <div class="card-body">
         <div class="chips" id="models"></div>
@@ -331,7 +350,7 @@
       </div>
     </div>
 
-    <div class="card">
+<div class="card">
       <div class="card-head">位置与大小 <span class="hint">每个模型各存一份</span></div>
       <div class="card-body">
         <div class="preview" id="previewWrap">
@@ -366,7 +385,41 @@
       </div>
     </div>
 
-    <div class="card">
+<div class="card">
+      <div class="card-head">快捷姿势</div>
+      <div class="card-body">
+        <div class="poses" id="poses"></div>
+        <div class="note" style="margin-top:12px">
+          <b>set 是「按住」</b>：不发 <code>clear</code> 就一直保持。<br>
+          一次性的小动作要用 <code>anim</code>（轨道播完自动丢）。半睁眼卡死就是这么来的。
+        </div>
+      </div>
+    </div>
+
+<div class="card">
+      <div class="card-head">表情 <span class="hint">exp 名 1 / 0</span></div>
+      <div class="card-body"><div class="chips" id="expressions"></div></div>
+    </div>
+
+<div class="card">
+      <div class="card-head">动作 <span class="hint">点一下播一遍，橙色的 7 个是大幅度版</span></div>
+      <div class="card-body"><div class="chips" id="motions"></div>
+        <div class="note plain">上一段没播完就点下一个，会直接打断（抢占），不会两个叠着。</div>
+      </div>
+    </div>
+
+<div class="card">
+      <div class="card-head">道具切换 <span class="hint">不是动作，单点基本看不出</span></div>
+      <div class="card-body"><div class="chips" id="props"></div>
+        <div class="note">这批驱动的是部件开关（<code>Param36/39~43</code>、<code>Movement1~3</code>、<code>Param56~62</code>），
+          得先开对应表情（竖食指 / 狗尾草 / 脱捕）才看得见。单独点等于空跑一次 1 秒的淡入淡出。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 中：副屏 / 外观 / 门槛 / 台词库 / 命令台 -->
+  <div class="col">
+<div class="card">
       <div class="card-head">副屏 · 视频 <span class="hint" id="videoHint">没在播</span></div>
       <div class="card-body">
         <div class="chips">
@@ -419,38 +472,7 @@
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head">快捷姿势</div>
-      <div class="card-body">
-        <div class="poses" id="poses"></div>
-        <div class="note" style="margin-top:12px">
-          <b>set 是「按住」</b>：不发 <code>clear</code> 就一直保持。<br>
-          一次性的小动作要用 <code>anim</code>（轨道播完自动丢）。半睁眼卡死就是这么来的。
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">表情 <span class="hint">exp 名 1 / 0</span></div>
-      <div class="card-body"><div class="chips" id="expressions"></div></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">动作 <span class="hint">点一下播一遍，橙色的 7 个是大幅度版</span></div>
-      <div class="card-body"><div class="chips" id="motions"></div>
-        <div class="note plain">上一段没播完就点下一个，会直接打断（抢占），不会两个叠着。</div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">道具切换 <span class="hint">不是动作，单点基本看不出</span></div>
-      <div class="card-body"><div class="chips" id="props"></div>
-        <div class="note">这批驱动的是部件开关（<code>Param36/39~43</code>、<code>Movement1~3</code>、<code>Param56~62</code>），
-          得先开对应表情（竖食指 / 狗尾草 / 脱捕）才看得见。单独点等于空跑一次 1 秒的淡入淡出。</div>
-      </div>
-    </div>
-
-    <div class="card">
+<div class="card">
       <div class="card-head">外观 · 灯光与声音 <span class="hint">立即生效，写进设备</span></div>
       <div class="card-body">
         <div class="srow">
@@ -486,7 +508,76 @@
       </div>
     </div>
 
-    <div class="card">
+<div class="card">
+      <div class="card-head">声音门槛 <span class="hint">听着费劲就调小</span></div>
+      <div class="card-body">
+        <div class="srow">
+          <span class="sname">人声阈值</span>
+          <input type="range" id="vadSlider" min="80" max="400" step="5" value="180">
+          <span class="sval" id="vadVal">180</span>
+        </div>
+        <div class="chips">
+          <button class="chip" data-vad="120">灵敏 120</button>
+          <button class="chip" data-vad="180">默认 180</button>
+          <button class="chip" data-vad="250">抗噪 250</button>
+        </div>
+        <div class="note plain" id="vadNote">
+          判据是「这一帧的音量 &gt; max(本值, 底噪×1.6)」。调小 = 轻声也听得到，
+          但环境声更容易被当成说话；调大 = 抗噪好，说话轻就会被丢。
+          改完立即生效，写进设备。
+        </div>
+      </div>
+    </div>
+
+<div class="card">
+      <div class="card-head">固定台词库
+        <span class="hint" id="linesHint">—</span>
+        <div class="toolbar" style="margin-left:auto">
+          <button class="chip" id="linesRefresh">刷新</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="note plain">这些台词走<b>本地预录</b>（assets/voice/），命中就秒播，不等 TTS。
+          左边是台词、右边是文件名；灰色 = 包里没有这个文件（空壳包会全灰）。</div>
+        <div id="linesList" class="lines"></div>
+      </div>
+    </div>
+
+<div class="card">
+      <div class="card-head">命令台 <span class="hint">原生命令直通</span></div>
+      <div class="card-body">
+        <input class="console-input" id="cmdInput" placeholder="set ParamBreath 0.5   回车发送">
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+
+<div class="card">
+      <div class="card-head">
+        导出改动
+        <button id="copyBtn" style="margin-left:auto">复制</button>
+      </div>
+      <div class="card-body">
+        <textarea id="export" readonly placeholder="拖动参数后，这里会生成可粘进脚本的命令块"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右：参数 / 行为设置 / 状态 / 运维 -->
+  <div class="col side">
+<div class="card">
+      <div class="card-head">
+        参数
+        <span class="hint" id="paramCount">—</span>
+        <div class="toolbar" style="margin-left:auto">
+          <input class="search" id="search" placeholder="搜参数名，如 eye / breath / angle">
+          <button id="readback" title="经 adb 读设备上每个参数的当前值">从设备回读</button>
+          <button id="resetAll" class="danger">全部松手</button>
+        </div>
+      </div>
+      <div id="groups"></div>
+    </div>
+
+<div class="card">
       <div class="card-head">行为设置 <span class="hint">改完立即生效，拔电不丢</span></div>
       <div class="card-body">
         <div class="set-sec">作息 · 到点熄屏</div>
@@ -576,7 +667,7 @@
       </div>
     </div>
 
-    <div class="card">
+<div class="card">
       <div class="card-head">功能与状态 <span class="hint">她身上现在有什么</span></div>
       <div class="card-body">
         <div class="kv">
@@ -600,7 +691,7 @@
       </div>
     </div>
 
-    <div class="card">
+<div class="card">
       <div class="card-head">连接与运维 <span class="hint">换设备 IP 不用改代码</span></div>
       <div class="card-body">
         <div class="srow">
@@ -621,26 +712,12 @@
           用在「她说摄像头打不开」的时候——大约 3 秒，期间她不会看人。</div>
       </div>
     </div>
-
-    <div class="card">
-      <div class="card-head">命令台 <span class="hint">原生命令直通</span></div>
-      <div class="card-body">
-        <input class="console-input" id="cmdInput" placeholder="set ParamBreath 0.5   回车发送">
-        <div class="log" id="log"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        导出改动
-        <button id="copyBtn" style="margin-left:auto">复制</button>
-      </div>
-      <div class="card-body">
-        <textarea id="export" readonly placeholder="拖动参数后，这里会生成可粘进脚本的命令块"></textarea>
-      </div>
-    </div>
   </div>
+
 </div>
+
+
+
 
 <div class="foot">参数表来自 <code>out/params.txt</code>（设备 diag params 的 dump），表情与动作来自 <code>assets/model/index.txt</code></div>
 
@@ -1222,6 +1299,10 @@ function adoptSettings(s, force) {
   $('#setGazeOn').checked = !!s.gaze_on;
   if (s.snap_cool != null) $('#setSnapCool').value = s.snap_cool;
   if (s.snap_day != null) $('#setSnapDay').value = s.snap_day;
+  if (s.vad_threshold != null) {
+    $('#vadSlider').value = s.vad_threshold;
+    $('#vadVal').textContent = s.vad_threshold;
+  }
   settingsInit = true;
 }
 
@@ -1267,6 +1348,20 @@ function bindSettings() {
   bind('setGazeOn', 'gaze_on', el => el.checked);
   bind('setSnapCool', 'snap_cool', el => el.value);
   bind('setSnapDay', 'snap_day', el => el.value);
+
+  // 声音门槛：拖动时只更新标签，松手才下发（避免滑一次发几十个请求）
+  const vad = $('#vadSlider');
+  vad.addEventListener('input', () => { $('#vadVal').textContent = vad.value; });
+  vad.addEventListener('change', () => pushSetting('vad_threshold', vad.value));
+  document.querySelectorAll('[data-vad]').forEach(b => {
+    b.addEventListener('click', () => {
+      vad.value = b.dataset.vad;
+      $('#vadVal').textContent = b.dataset.vad;
+      pushSetting('vad_threshold', b.dataset.vad);
+    });
+  });
+
+  $('#linesRefresh').addEventListener('click', () => loadLines(true));
 
   $('#btnSettingsReload').addEventListener('click', () => reloadSettings(true));
   $('#btnSettingsReset').addEventListener('click', async () => {
@@ -1560,11 +1655,33 @@ async function doReadback(silent) {
 }
 
 /* ========== 启动 ========== */
+
+/** 预录台词库：一次拉全，按「有文件 / 缺文件」分色。 */
+async function loadLines(verbose) {
+  const box = $('#linesList');
+  try {
+    const r = await api('/api/lines');
+    if (!r.ok) throw new Error(r.error || '读不到');
+    const rows = r.lines || [];
+    const miss = rows.filter(x => !x.exist).length;
+    $('#linesHint').textContent = rows.length + ' 条' + (miss ? ' · ' + miss + ' 条缺文件' : '');
+    box.innerHTML = rows.map(x =>
+      '<div class="ln' + (x.exist ? '' : ' miss') + '">'
+      + '<span class="t" title="' + x.text + '">' + x.text + '</span>'
+      + '<span class="f">' + x.file + '</span></div>').join('');
+    if (verbose) log('台词库 ' + rows.length + ' 条' + (miss ? '（' + miss + ' 条缺文件）' : ''));
+  } catch (e) {
+    box.innerHTML = '<div class="ln miss"><span class="t">读取失败：' + e.message + '</span></div>';
+    if (verbose) log('台词库读取失败：' + e.message, true);
+  }
+}
+
 async function boot() {
   buildPoses();
   bindLight();
   bindSettings();
   bindFit();
+  loadLines(false);
   $('#search').addEventListener('input', filter);
   $('#readback').addEventListener('click', () => doReadback(false));
   $('#resetAll').addEventListener('click', async () => {

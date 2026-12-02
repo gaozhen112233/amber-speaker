@@ -24,7 +24,7 @@ public final class SettingsStore {
             "schedule_on", "schedule_morning", "schedule_night",
             "presence_on", "presence_after", "presence_cool",
             "presence_hour_start", "presence_hour_end",
-            "listen_sec", "gaze_on",
+            "listen_sec", "vad_threshold", "gaze_on",
             "snap_cool", "snap_day",
     };
 

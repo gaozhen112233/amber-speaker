@@ -312,6 +312,8 @@ public final class SayServer {
                 handleListen(query, socket.getOutputStream());
             } else if ("GET".equals(method) && path.startsWith("/clip")) {
                 handleClip(socket.getOutputStream());
+            } else if ("GET".equals(method) && path.startsWith("/lines")) {
+                handleLines(socket.getOutputStream());
             } else if ("GET".equals(method) && path.startsWith("/health")) {
                 respond(socket.getOutputStream(), 200, "{\"ok\":true}");
             } else {
@@ -657,6 +659,30 @@ public final class SayServer {
      * <p>设备没有文件服务，NAS 那边要拿音频做识别只能走这个。返回的是裸 WAV，
      * 不做 base64、不包 JSON——识别服务要的就是一段字节流。
      */
+    /**
+     * GET /lines —— 预录台词库（只读）。
+     *
+     * <p>给调参台「固定台词库」用：一眼看到哪些台词是本地预录的、对应哪个文件、
+     * 文件在不在 APK 里（空壳包没有 {@code assets/voice/}，这里会显示 missing）。
+     */
+    private void handleLines(OutputStream out) throws IOException {
+        java.util.List<String[]> rows = com.amber.speaker.sound.WakeReply.table();
+        StringBuilder sb = new StringBuilder(256 + rows.size() * 60);
+        sb.append("{\"ok\":true,\"count\":").append(rows.size()).append(",\"lines\":[");
+        for (int i = 0; i < rows.size(); i++) {
+            String[] r = rows.get(i);
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append("{\"text\":\"").append(escape(r[0]))
+              .append("\",\"file\":\"").append(escape(r[1]))
+              .append("\",\"exist\":").append("1".equals(r[2]))
+              .append('}');
+        }
+        sb.append("]}");
+        respond(out, 200, sb.toString());
+    }
+
     private void handleClip(OutputStream out) throws IOException {
         File f = new File("/sdcard/amber_heard.wav");
         if (!f.exists()) {

@@ -123,6 +123,21 @@ public final class WakeReply {
     private static Set<String> available;
 
     /**
+     * 把整张预录台词表交出去（调参台「固定台词库」用）。
+     *
+     * <p>返回 {@code [台词, 文件名, 是否真的有这个文件]} 三元组，顺序就是代码里的顺序——
+     * 顺序有意义：同一个来源的候选台词是挨着写的，界面上也按这个顺序分组展示。
+     */
+    public static java.util.List<String[]> table() {
+        java.util.List<String[]> rows = new java.util.ArrayList<String[]>();
+        for (Map.Entry<String, String> e : PRERECORDED.entrySet()) {
+            boolean exists = available == null || available.contains(e.getValue());
+            rows.add(new String[]{e.getKey(), e.getValue(), exists ? "1" : "0"});
+        }
+        return rows;
+    }
+
+    /**
      * 启动时把 assets/voice/ 的文件清单报进来。
      *
      * <p>没有预录库的包（空壳包 / 别人 clone 下来还没录音）会拿到空集合，

@@ -45,6 +45,19 @@ public final class Settings {
     /** 接话窗口：唤醒后等她下一句的静音上限（秒）。默认 15。 */
     private static volatile int listenSec = 15;
 
+    /**
+     * VAD 的「算人声」门槛下限（rms 绝对值）。
+     *
+     * <p>判据是 {@code rms > max(vadThreshold, max(底噪*1.6, 底噪+35))}。
+     * 默认 180：客厅底噪 40~150，正常说话 rms 200~1500。
+     * 2026-12-02 真机实测——原来写死 250 时，一句完整的话只认 420ms 有声（15% 帧过阈），
+     * 整句被判「没说话」；降到 180 后有声占比回到 47~56%，长句 4.1 秒能录全。
+     *
+     * <p>调小（比如 120）：更灵敏，轻声也听得到，但环境声更容易被当成说话。
+     * 调大：抗噪好，但说话轻就会被丢。改完立刻生效，不用重启。
+     */
+    private static volatile int vadThreshold = 180;
+
     /** 视线追踪：说话/听的时候眼睛跟着镜头里的人。 */
     private static volatile boolean gazeOn = true;
 
@@ -123,6 +136,11 @@ public final class Settings {
         return listenSec;
     }
 
+    /** VAD 门槛下限（rms）。见字段注释。 */
+    public static int vadThreshold() {
+        return vadThreshold;
+    }
+
     // ---------------------------------------------------------------- 视觉
 
     public static boolean gazeEnabled() {
@@ -183,6 +201,8 @@ public final class Settings {
                 presenceHourEnd = clampInt(v, 0, 23);
             } else if ("listen_sec".equals(k)) {
                 listenSec = clampInt(v, 3, 120);
+            } else if ("vad_threshold".equals(k)) {
+                vadThreshold = clampInt(v, 80, 800);
             } else if ("gaze_on".equals(k)) {
                 gazeOn = bool(v);
             } else if ("snap_cool".equals(k)) {
@@ -222,6 +242,7 @@ public final class Settings {
         presenceHourStart = 10;
         presenceHourEnd = 23;
         listenSec = 15;
+        vadThreshold = 180;
         gazeOn = true;
         snapCoolSec = 0;
         snapDayLimit = 0;
@@ -241,6 +262,7 @@ public final class Settings {
                 + ",\"presence_hour_start\":" + presenceHourStart
                 + ",\"presence_hour_end\":" + presenceHourEnd
                 + ",\"listen_sec\":" + listenSec
+                + ",\"vad_threshold\":" + vadThreshold
                 + ",\"gaze_on\":" + gazeOn
                 + ",\"snap_cool\":" + snapCoolSec
                 + ",\"snap_day\":" + snapDayLimit + "}";
