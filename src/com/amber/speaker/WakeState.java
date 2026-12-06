@@ -228,6 +228,41 @@ public final class WakeState {
      *
      * @param nowMs 当前时间（毫秒，与相位判断共用的时钟）
      */
+    // 早晚播报的台词池。第一句是预录音频（零延迟、音色最稳），其余走 TTS 现场合成
+    // （慢 1~2 秒，但早晚各只一次，换来的是不每天重复同一句）。想加句子直接加这里，
+    // 想让它也有预录音频，就把对应 wav 放进 assets/voice/ 并在 WakeReply.PRERECORDED 登记。
+    private static final String[] MORNING_LINES = {
+            "早上好呀主人",
+            "天亮啦，该起床了",
+            "睡得好吗？我等你半天啦",
+            "闹钟响啦，起来喝口水",
+            "早安，今天也要好好的",
+            "你昨晚睡得好沉呀",
+            "早呀，今天外面天气不错",
+            "起床啦，看你睡一整晚",
+    };
+
+    private static final String[] NIGHT_LINES = {
+            "好困啊~我去睡了~晚安主人",
+            "该睡啦，明天还得早起",
+            "我先眯一会儿，你也早点睡",
+            "晚安，做个好梦",
+            "眼睛该歇歇了，别熬夜啦",
+            "我先睡了，你也别太晚",
+            "晚安，明天见",
+            "困了就去睡吧，我等你明早叫我",
+    };
+
+    private static final java.util.Random SCHEDULE_RANDOM = new java.util.Random();
+
+    /** 从台词池里随机挑一句；空池返回 null（调用方会跳过本次播报）。 */
+    private static String pick(String[] pool) {
+        if (pool == null || pool.length == 0) {
+            return null;
+        }
+        return pool[SCHEDULE_RANDOM.nextInt(pool.length)];
+    }
+
     private void tickSchedule(long nowMs) {
         if (minuteOfDay == null || !Settings.scheduleEnabled()) {
             return;
@@ -238,9 +273,9 @@ public final class WakeState {
         }
         String line = null;
         if (m == Settings.scheduleMorningMin()) {
-            line = "早上好呀主人";
+            line = pick(MORNING_LINES);
         } else if (m == Settings.scheduleNightMin()) {
-            line = "好困啊~我去睡了~晚安主人";
+            line = pick(NIGHT_LINES);
         }
         if (line == null || lastScheduleMinute == m) {
             return;  // 没到点，或这个时刻已经播过了

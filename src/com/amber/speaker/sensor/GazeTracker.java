@@ -51,7 +51,7 @@ public final class GazeTracker {
     private static final long RECENTER_MS = 400;
 
     /** 眼球目标值的低通系数（每帧 0~1，越小越跟手但越抖）。 */
-    private static final float EYE_SMOOTH = 0.25f;
+    private static final float EYE_SMOOTH = 0.35f;
 
     /** 头随俯仰跟随的系数（FaceAngleY 只跟 y，不跟 x——左右转头会显得僵硬）。 */
     private static final float HEAD_Y_GAIN = 0.5f;
@@ -93,8 +93,8 @@ public final class GazeTracker {
     // 零依赖、不增加 APK 体积），只取"头在画面哪个位置"，仍然不认人、不落盘。
     private static final int PV_W = 320;
     private static final int PV_H = 240;
-    /** 每几帧检测一次。预览约 15fps，4 帧 ≈ 1/4 秒，够跟手又不烧 CPU。 */
-    private static final int DETECT_EVERY = 4;
+    /** 每几帧检测一次。2 帧 ≈ 1/8 秒（7.5Hz），跟手明显好转；再快会跟渲染抢 CPU。 */
+    private static final int DETECT_EVERY = 2;
 
     private byte[] yuvBuf;
     private int[] rgbBuf;

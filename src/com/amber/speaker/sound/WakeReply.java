@@ -55,6 +55,38 @@ public final class WakeReply {
         // 定时播报（v1.17）——到点主动说，固定台词不随机。
         PRERECORDED.put("早上好呀主人", "zaoshanghao.wav");
         PRERECORDED.put("好困啊~我去睡了~晚安主人", "shuile_wanan.wav");
+        // 早晚播报的扩展台词（2026-12-07 用 CosyVoice2 合成，text 与 WakeState 的台词池一一对应）。
+        // 加句子时三处要一起改：WakeState 的池子、这里登记、assets/voice 里的 wav。
+        PRERECORDED.put("天亮啦，该起床了", "zaoshang_2.wav");
+        PRERECORDED.put("睡得好吗？我等你半天啦", "zaoshang_3.wav");
+        PRERECORDED.put("闹钟响啦，起来喝口水", "zaoshang_4.wav");
+        PRERECORDED.put("早安，今天也要好好的", "zaoshang_5.wav");
+        PRERECORDED.put("你昨晚睡得好沉呀", "zaoshang_6.wav");
+        PRERECORDED.put("早呀，今天外面天气不错", "zaoshang_7.wav");
+        PRERECORDED.put("起床啦，看你睡一整晚", "zaoshang_8.wav");
+        PRERECORDED.put("该睡啦，明天还得早起", "wanan_2.wav");
+        PRERECORDED.put("我先眯一会儿，你也早点睡", "wanan_3.wav");
+        PRERECORDED.put("晚安，做个好梦", "wanan_4.wav");
+        PRERECORDED.put("眼睛该歇歇了，别熬夜啦", "wanan_5.wav");
+        PRERECORDED.put("我先睡了，你也别太晚", "wanan_6.wav");
+        PRERECORDED.put("晚安，明天见", "wanan_7.wav");
+        PRERECORDED.put("困了就去睡吧，我等你明早叫我", "wanan_8.wav");
+        // 早晚播报的扩展台词（2026-12-07 用 CosyVoice2 合成，text 与 WakeState 的台词池一一对应）。
+        // 加句子时三处要一起改：WakeState 的池子、这里登记、assets/voice 里的 wav。
+        PRERECORDED.put("天亮啦，该起床了", "zaoshang_2.wav");
+        PRERECORDED.put("睡得好吗？我等你半天啦", "zaoshang_3.wav");
+        PRERECORDED.put("闹钟响啦，起来喝口水", "zaoshang_4.wav");
+        PRERECORDED.put("早安，今天也要好好的", "zaoshang_5.wav");
+        PRERECORDED.put("你昨晚睡得好沉呀", "zaoshang_6.wav");
+        PRERECORDED.put("早呀，今天外面天气不错", "zaoshang_7.wav");
+        PRERECORDED.put("起床啦，看你睡一整晚", "zaoshang_8.wav");
+        PRERECORDED.put("该睡啦，明天还得早起", "wanan_2.wav");
+        PRERECORDED.put("我先眯一会儿，你也早点睡", "wanan_3.wav");
+        PRERECORDED.put("晚安，做个好梦", "wanan_4.wav");
+        PRERECORDED.put("眼睛该歇歇了，别熬夜啦", "wanan_5.wav");
+        PRERECORDED.put("我先睡了，你也别太晚", "wanan_6.wav");
+        PRERECORDED.put("晚安，明天见", "wanan_7.wav");
+        PRERECORDED.put("困了就去睡吧，我等你明早叫我", "wanan_8.wav");
     }
 
     /**
