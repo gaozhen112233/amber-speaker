@@ -66,8 +66,12 @@ mkdir -p /AstrBot/data/models/speaker
 #   eres2net_base_200k.onnx 放进去，重命名为 eres2net.onnx
 #   ⚠️ 官方 campplus 中文版的 release asset 是坏的（protobuf 解析失败），别用
 
-# 2. 依赖（装在 AstrBot 的容器里）
-pip install --target /AstrBot/data/pylibs onnxruntime numpy
+# 2. 依赖：sherpa-onnx + numpy
+#    sherpa-onnx 内部自带 onnxruntime，负责加载 eres2net.onnx 并算 512 维向量；
+#    numpy 用来分帧算 RMS、点积和范数。
+#    如果你已经按「本地 ASR」那节装过 sherpa-onnx，这两个都已经有了，不用再装一遍。
+#    ⚠️ 不要再单独 pip install onnxruntime——和 sherpa 自带的那份会打架。
+pip install --target /AstrBot/data/pylibs sherpa-onnx numpy
 ```
 
 配好后在插件配置里设置：
