@@ -43,7 +43,13 @@ public final class PresenceWatch {
     private static final String TAG = "PresenceWatch";
 
     /** 摄像头确认间隔：每隔这么久开一次摄像头确认「人还在不在」。20 秒，折中省电与及时。 */
-    private static final long CHECK_INTERVAL_MS = 20000;
+    // 2026-12-06 定案：不再按固定间隔开摄像头。
+    // 在场由「证据」维持 —— PIR 运动、听到人声、唤醒、触摸、按键，任何一条都刷新在场时刻。
+    // 只有这些证据全断了、静默满 SILENCE_BEFORE_CHECK_MS（5 分钟），才开摄像头确认；连确认两次都没人
+    // 才判离开。屋里没人时相机完全不动，既不抢视线追踪，也不白费电。
+    private static final long SILENCE_BEFORE_CHECK_MS = 300000;   // 静默 5 分钟才确认
+    private static final long CONFIRM_RETRY_MS = 30000;           // 两次确认间隔 30 秒
+    private static final int CONFIRM_ATTEMPTS = 2;                // 连确认两次没人 → 离开
 
     /**
      * 时间看门狗：只按「多久没有证据」判离开，<b>完全不依赖摄像头</b>。
@@ -98,10 +104,64 @@ public final class PresenceWatch {
     private long lastSeenAt = -1;
     /** 摄像头确认是否正在跑（FaceConfirm 幂等，这里自己再挡一道省得空转）。 */
     private boolean checking = false;
+    /** 静默期里连续「确认不到人」的次数，达到 CONFIRM_ATTEMPTS 才判离开。 */
+    private int quietMisses = 0;
+    /**
+     * 交互期间暂停周期确认。
+     *
+     * <p>摄像头是单实例：唤醒态 GazeTracker 要持续占着它做视线追踪，而这里每 20 秒
+     * 一次 {@code confirmSized} 会连续占住相机 2~5 秒，正好把视线挤掉（真机 2026-12-06
+     * 实测：10 次重试 3 秒全失败）。所以进交互时先让它停手，结束再恢复。
+     */
+    private volatile boolean paused = false;
+
+    /**
+     * 当前实例。给 {@code SayServer} 在 /listen 结束时补一条「听到声音 = 人在」的证据用。
+     * 为什么走静态：API 22 没有 default 方法，改接口会让所有实现类都被迫跟着改；
+     * 静态引用只有一处写入（构造时），读不到就跳过，坏了也不会影响主链路。
+     */
+    public static volatile PresenceWatch current;
+
+    /** 交互开始：停掉周期确认和兜底探测，把相机让给视线追踪。 */
+    public synchronized void pause() {
+        paused = true;
+        main.removeCallbacks(checkTask);
+    }
+
+    /** 交互结束：恢复周期确认（只在判定「在场」时才继续）。 */
+    public synchronized void resume() {
+        paused = false;
+        if (present) {
+            scheduleCheck();
+        }
+    }
+
+    /**
+     * 记一条「人在场」的证据：PIR 运动、听到声音、唤醒、触摸、按键都算。
+     *
+     * <p>原来「在场」只由摄像头人脸确认维持，等于把最贵、最不可靠的手段当唯一依据。
+     * 有人说话、有人按她，这些证据比"画面里有没有脸"可靠得多，还完全不占相机。
+     * 有了它，相机确认就可以很稀疏（现在 120 秒一次）。
+     */
+    public synchronized void noteEvidence(final String why) {
+        lastSeenAt = android.os.SystemClock.elapsedRealtime();
+        if (!present) {
+            Log.i(TAG, "在场证据（" + why + "）：判为在场");
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    setPresent(true);
+                }
+            });
+        }
+    }
 
     private final Runnable checkTask = new Runnable() {
         @Override
         public void run() {
+            if (paused) {
+                return;
+            }
             scheduleCheck();
         }
     };
@@ -113,6 +173,14 @@ public final class PresenceWatch {
             long now = android.os.SystemClock.elapsedRealtime();
             if (!present) {
                 return;
+            }
+            // 静默够久 → 开一次相机确认（不看有没有运动，只看还认不认得出人）。
+            // 确认成功会刷新 lastSeenAt，失败则累计 quietMisses，两次都没人才判离开。
+            if (!paused && !checking && faceConfirm != null && lastSeenAt >= 0
+                    && now - lastSeenAt >= SILENCE_BEFORE_CHECK_MS) {
+                Log.i(TAG, "证据断了 " + (now - lastSeenAt) / 1000 + " 秒，开相机确认一次（连续第 "
+                        + (quietMisses + 1) + " 次）");
+                scheduleCheck();
             }
             if (lastSeenAt >= 0 && now - lastSeenAt >= ABSENT_AFTER_MS) {
                 Log.i(TAG, "超时判离开：已有 " + (now - lastSeenAt) / 1000 + " 秒没有「有人在」的证据");
@@ -137,6 +205,7 @@ public final class PresenceWatch {
      * @param faceConfirm  复用同一个 {@code FaceConfirm} 做摄像头人脸确认（单次 ≤2s）
      */
     public PresenceWatch(Listener listener, FaceListener faceListener, FaceConfirm faceConfirm) {
+        current = this;
         this.listener = listener;
         this.faceListener = faceListener;
         this.faceConfirm = faceConfirm;
@@ -199,9 +268,12 @@ public final class PresenceWatch {
      * 摄像头已释放，可以安全开始周期确认了。幂等：已在确认中则忽略。
      */
     public synchronized void startConfirming() {
+        // 走近唤醒那一次已经用摄像头确认过「有人」了，这里只负责把在场看门狗跑起来。
+        // 之后靠证据（PIR/声音/触摸）维持；等证据断了 3 分钟才再开相机。
         if (present) {
-            main.removeCallbacks(checkTask);
-            scheduleCheck();
+            quietMisses = 0;
+            main.removeCallbacks(tickTask);
+            main.postDelayed(tickTask, TICK_MS);
         }
     }
 
@@ -216,7 +288,7 @@ public final class PresenceWatch {
      * <p>只在「当前判定为不在场」时探测；已经在场就交给正常的 20 秒周期确认。
      */
     public synchronized void probe() {
-        if (present || checking || faceConfirm == null) {
+        if (paused || present || checking || faceConfirm == null) {
             return;
         }
         Log.i(TAG, "主动探测：PIR 没动静，开一次摄像头看人在不在");
@@ -308,6 +380,9 @@ public final class PresenceWatch {
                             checking = false;
                             if (human) {
                                 touch();  // 确认到人脸：人还在
+                                quietMisses = 0;
+                            } else {
+                                quietMisses++;
                             }
                             faceListener.onFaceWidth(human ? width : -1);
                             // 无论确认到与否，先判是否该「离开」，再安排下一次确认
@@ -326,6 +401,9 @@ public final class PresenceWatch {
                             checking = false;
                             if (human) {
                                 touch();  // 确认到人脸：人还在
+                                quietMisses = 0;
+                            } else {
+                                quietMisses++;
                             }
                             // 无论确认到与否，先判是否该「离开」，再安排下一次确认
                             reevaluate();
@@ -343,9 +421,21 @@ public final class PresenceWatch {
             setPresent(false);  // 太久没「运动/人脸」证据，判离开
             return;
         }
-        if (present) {
+        if (!present) {
+            quietMisses = 0;
+            return;
+        }
+        // 连续两次都没确认到人 → 真的走了。
+        if (quietMisses >= CONFIRM_ATTEMPTS) {
+            Log.i(TAG, "连续 " + quietMisses + " 次确认都没人，判离开");
+            setPresent(false);
+            return;
+        }
+        // 还静默着就再确认一次（间隔 30 秒）；期间若来了证据（声音/PIR），
+        // lastSeenAt 会被刷新，这里自然就不再排了。
+        if (android.os.SystemClock.elapsedRealtime() - lastSeenAt >= SILENCE_BEFORE_CHECK_MS) {
             main.removeCallbacks(checkTask);
-            main.postDelayed(checkTask, CHECK_INTERVAL_MS);  // 继续周期确认
+            main.postDelayed(checkTask, CONFIRM_RETRY_MS);
         }
     }
 

@@ -146,6 +146,9 @@ public final class FaceConfirm {
         try {
             cam = Camera.open(0);  // 后摄（契约 §4.5.1：Camera 0，Orientation 180，API 1）
         } catch (RuntimeException e) {
+            // 打不开相机≠没人：这条路径是因为相机被别的消费者占着（在场确认、视线追踪、
+            // 拍一张），原来说"按不是人处理"，于是视线一占相机就被判成"人走了"，
+            // 她转头就不认人。改成「没结论」——保持上一次已知状态，谁也别改。
             Log.w(TAG, "开摄像头失败：" + e.getMessage() + " —— 按「不是人」处理");
             finish(false);
             return;

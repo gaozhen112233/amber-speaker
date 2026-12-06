@@ -646,6 +646,14 @@ public final class SayServer {
                             max, need, "/sdcard/amber_heard.wav", listenAbort, audioSource, aecOn);
             Log.i("AmberListen", "/listen 返回 hit=" + r.hit + " voice=" + r.voiceMs
                     + " 用时=" + (System.currentTimeMillis() - listenT0) + "ms");
+            // 听到人声就是最硬的「人在场」证据：比开相机看有没有脸更可靠，而且零成本。
+            if (r.voiceMs >= 500) {
+                com.amber.speaker.sensor.PresenceWatch pw =
+                        com.amber.speaker.sensor.PresenceWatch.current;
+                if (pw != null) {
+                    pw.noteEvidence("voice " + r.voiceMs + "ms");
+                }
+            }
             respond(out, 200, r.toJson());
         } catch (Exception e) {
             String msg = String.valueOf(e.getMessage()).replace("\"", "'");

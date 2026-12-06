@@ -1,8 +1,11 @@
 package com.amber.speaker.sensor;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.Camera;
+import android.media.FaceDetector;
 import android.util.Log;
 
 /**
@@ -83,6 +86,25 @@ public final class GazeTracker {
     /** 丢脸后回正的起点时间戳。 */
     private long recenterStart = -1;
 
+    // ---------------- 低端版人脸检测（2026-12-06）----------------
+    // 这颗 QCamera 的 HAL 人脸检测<b>不投递 metadata</b>（日志固定刷
+    // "processFaceDetectionResult: metadata msgtype not enabled"），实测一次回调都没收到。
+    // 所以改成自己从预览帧里找：320x240 NV21 → RGB_565 → 系统自带的 FaceDetector（API 1，
+    // 零依赖、不增加 APK 体积），只取"头在画面哪个位置"，仍然不认人、不落盘。
+    private static final int PV_W = 320;
+    private static final int PV_H = 240;
+    /** 每几帧检测一次。预览约 15fps，4 帧 ≈ 1/4 秒，够跟手又不烧 CPU。 */
+    private static final int DETECT_EVERY = 4;
+
+    private byte[] yuvBuf;
+    private int[] rgbBuf;
+    private Bitmap faceBmp;
+    private FaceDetector faceDetector;
+    private int frameCount;
+    /** 预览帧回调计数，用来区分「没检测到脸」和「根本没收到帧」。 */
+    private int pvcCount;
+    private Camera.PreviewCallback previewCb;
+
     public GazeTracker(Context app, Sink sink) {
         this.app = app.getApplicationContext();
         this.sink = sink;
@@ -111,12 +133,29 @@ public final class GazeTracker {
             };
             timer.scheduleAtFixedRate(smoother, 0, 33);
         }
+        // 摄像头是单实例：有人靠近时 PresenceWatch 的「人脸确认」正开着相机，
+        // 这里直接 open 会撞成 Fail to connect to camera service（真机 2026-12-06 实测
+        // 视线一次都没起来）。退让 200ms 重试几次，等它释放句柄。
         Camera cam = null;
-        try {
-            cam = Camera.open(0);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "开摄像头失败：" + e.getMessage());
-            return;
+        // 有人靠近时「人脸确认」会持续占着相机，短重试根本等不到它释放（实测 4×200ms 全失败）。
+        // 放到 10×300ms ≈ 3 秒，代价是视线晚 3 秒才起来，但总比一次都不起来强。
+        for (int attempt = 1; attempt <= 10 && cam == null; attempt++) {
+            try {
+                cam = Camera.open(0);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "开摄像头失败（第 " + attempt + " 次）：" + e.getMessage());
+                if (attempt == 10) {
+                    running = false;
+                    return;
+                }
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    running = false;
+                    return;
+                }
+            }
         }
         camera = cam;
         try {
@@ -124,9 +163,39 @@ public final class GazeTracker {
             cam.setPreviewTexture(previewTexture);
 
             Camera.Parameters p = cam.getParameters();
-            p.set("face-detection", "on");
+            // 先定小尺寸：320x240 够判"头在哪"，转 RGB 也快；大尺寸只会拖慢 FaceDetector。
+            p.setPreviewSize(PV_W, PV_H);
+            p.setPreviewFormat(ImageFormat.NV21);
+            p.set("face-detection", "on");   // HAL 这条不一定投递，留着当兜底
             cam.setParameters(p);
             cam.startPreview();
+            // 自己取预览帧做检测：不依赖 HAL 的 metadata 回调。
+            yuvBuf = new byte[PV_W * PV_H * 3 / 2];
+            rgbBuf = new int[PV_W * PV_H];
+            if (faceBmp == null) {
+                faceBmp = Bitmap.createBitmap(PV_W, PV_H, Bitmap.Config.RGB_565);
+            }
+            if (faceDetector == null) {
+                faceDetector = new FaceDetector(PV_W, PV_H, 1);
+            }
+            previewCb = new Camera.PreviewCallback() {
+                @Override
+                public void onPreviewFrame(byte[] data, Camera c) {
+                    if (data != null) {
+                        if ((++pvcCount % 60) == 1) {
+                            Log.i(TAG, "预览帧回调 " + pvcCount);
+                        }
+                        detectFace(data);
+                        // 缓冲区要还回去，否则回调只来一次
+                        try {
+                            c.addCallbackBuffer(data);
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                }
+            };
+            cam.addCallbackBuffer(yuvBuf);
+            cam.setPreviewCallbackWithBuffer(previewCb);
             cam.setFaceDetectionListener(new Camera.FaceDetectionListener() {
                 @Override
                 public void onFaceDetection(Camera.Face[] faces, Camera camera) {
@@ -134,6 +203,7 @@ public final class GazeTracker {
                 }
             });
             cam.startFaceDetection();
+            sink.send("set gaze 1");   // 让渲染层压低待机肢体动作
             Log.i(TAG, "开始追踪");
         } catch (Exception e) {
             Log.w(TAG, "追踪起不来：" + e.getMessage());
@@ -150,6 +220,10 @@ public final class GazeTracker {
         camera = null;
         if (cam != null) {
             try {
+                cam.setPreviewCallbackWithBuffer(null);
+            } catch (RuntimeException ignored) {
+            }
+            try {
                 cam.stopFaceDetection();
                 cam.stopPreview();
                 cam.release();
@@ -165,7 +239,81 @@ public final class GazeTracker {
         curY = 0f;
         curHeadY = 0f;
         setEye(0f, 0f);
+        sink.send("set gaze 0");       // 待机动作恢复
         Log.i(TAG, "停止追踪");
+    }
+
+    /**
+     * 从一帧 NV21 里找脸（camera 线程）。找到就把中心映射成 ±1 的目标值；
+     * 没找到 <b>什么都不做</b>——让上层按"丢脸 200ms 回正"的逻辑处理，
+     * 避免每帧都往 0 拽（那样人会看到眼球来回抽）。
+     */
+    private void detectFace(byte[] nv21) {
+        if ((++frameCount % DETECT_EVERY) != 0) {
+            return;
+        }
+        FaceDetector fd = faceDetector;
+        Bitmap bmp = faceBmp;
+        if (fd == null || bmp == null || rgbBuf == null) {
+            return;
+        }
+        try {
+            yuv420ToRgb565(nv21, PV_W, PV_H, rgbBuf);
+            bmp.setPixels(rgbBuf, 0, PV_W, 0, 0, PV_W, PV_H);
+            FaceDetector.Face[] faces = new FaceDetector.Face[1];
+            int found = fd.findFaces(bmp, faces);
+            if (found <= 0 || faces[0] == null) {
+                return;
+            }
+            FaceDetector.Face f = faces[0];
+            android.graphics.PointF mid = new android.graphics.PointF();
+            f.getMidPoint(mid);
+            // 画面中心为原点归一化到 ±1，与 targetX/Y 的语义一致
+            targetX = (mid.x - PV_W / 2f) / (PV_W / 2f);
+            targetY = (mid.y - PV_H / 2f) / (PV_H / 2f);
+            lastSeenAt = android.os.SystemClock.elapsedRealtime();
+            recenterStart = -1;
+            if (frameCount % (DETECT_EVERY * 20) == 0) {
+                Log.i(TAG, "低端检测：脸在 (" + String.format("%.2f", targetX)
+                        + ", " + String.format("%.2f", targetY) + ")");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "低端检测异常：" + t.getMessage());
+        }
+    }
+
+    /** NV21(Y + VU) → RGB565 的 int 数组。小图够快，不值得上 RenderScript。 */
+    private static void yuv420ToRgb565(byte[] yuv, int w, int h, int[] out) {
+        int frameSize = w * h;
+        int qSize = frameSize / 4;
+        for (int j = 0, yp = 0; j < h; j++) {
+            int uvRow = frameSize + (j >> 1) * w;
+            int u = 0;
+            int v = 0;
+            for (int i = 0; i < w; i++, yp++) {
+                int y = (yuv[yp] & 0xff) - 16;
+                if (y < 0) {
+                    y = 0;
+                }
+                if ((i & 1) == 0) {
+                    int uvIdx = uvRow + (i & ~1);
+                    if (uvIdx < frameSize + qSize * 2) {
+                        v = (yuv[uvIdx] & 0xff) - 128;
+                        u = (yuv[uvIdx + 1] & 0xff) - 128;
+                    }
+                }
+                int r = (y * 1192 + v * 1634) >> 10;
+                int g = (y * 1192 - u * 401 - v * 833) >> 10;
+                int b = (y * 1192 + u * 2066) >> 10;
+                if (r < 0) r = 0; if (r > 255) r = 255;
+                if (g < 0) g = 0; if (g > 255) g = 255;
+                if (b < 0) b = 0; if (b > 255) b = 255;
+                // 后摄是 180° 倒装的（契约 §4.5.1 Orientation 180）：这里顺手把像素写到
+                // 旋转 180° 的位置，省掉一次 Matrix 旋转的开销。倒着的脸 FaceDetector 检不出来。
+                int dst = (h - 1 - j) * w + (w - 1 - i);
+                out[dst] = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
+            }
+        }
     }
 
     /**

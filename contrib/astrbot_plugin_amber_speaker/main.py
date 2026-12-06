@@ -34,6 +34,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import re
 import socket
 import struct
@@ -135,8 +136,9 @@ PLATFORM_TMPL: dict[str, Any] = {
     # 一次唤醒后最多允许这么多轮「不喊名字的接话」，超过就必须重新喊名字。
     # 挡电视连续对话的最后一道闸：就算误接了一句，也不会无限续下去。
     # 原来是 4，实测「聊一件事」很正常就超过 4 轮，第 5 句被整句丢掉，
-    # 用户听到的是「说长了她就不听了」——所以放到 8。嫌吵可以改回 4。
-    "wake_followups": 8,
+    # 用户听到的是「说长了她就不听了」——放到 8 还是不够：点外卖这种来回十几轮的
+    # 流程，第 9 句就被静默掐断（2026-12-06）。改 30，电视那边靠 60 字上限挡。
+    "wake_followups": 30,
     # 接话时最多允许多少个字。超过就当成「电视里的话」不接。
     # 原来写死 25，可中文 25 个字只够说半句，长一点的话全被这一条毙掉。
     # 60 字约等于 15~20 秒正常语速，仍然能挡住电视里的长篇台词。
@@ -152,6 +154,72 @@ PLATFORM_TMPL: dict[str, Any] = {
     # 说话带动作：给她一份身体说明书（她自己在话里写〔点头〕这类），
     # 再在她整句一个都没写时由插件补一个一次性小动作。关掉就退回纯字幕 + 纯嘴型。
     "speak_actions": True,
+}
+
+# WebUI 表单的字段说明。type 只用来决定控件样式，值仍以 PLATFORM_TMPL 为默认。
+PLATFORM_CONFIG_METADATA = {
+    "wake_words": {
+        "description": "唤醒词",
+        "type": "string",
+        "hint": "逗号分隔。识别文本里出现任意一个就算喊她；只喊名字不带内容时，她会应一声再等下一句。",
+    },
+    "listen_window": {
+        "description": "单次最长录制（秒）",
+        "type": "int",
+        "hint": "一次 /listen 最多听多久。人开口就立刻返回，这只是上限。",
+    },
+    "wake_window": {
+        "description": "接话窗口（秒）",
+        "type": "int",
+        "hint": "唤醒后，两句话之间允许的最长停顿。每答完一轮会重新计时；调太大会把电视连读当成接话。",
+    },
+    "wake_followups": {
+        "description": "连续接话上限（轮）",
+        "type": "int",
+        "hint": "一次唤醒后最多允许多少轮「不喊名字的接话」，超过就静默收线、必须重新喊名字。"
+                "注意：一轮 = 一次「听到一段」，一句长话被 VAD 切碎时会消耗多轮。",
+    },
+    "followup_max_chars": {
+        "description": "接话最长字数",
+        "type": "int",
+        "hint": "超过这个字数就不接，用来挡电视里的长篇台词。60 字约等于 15~20 秒语速。",
+    },
+    "voice_reply": {
+        "description": "语音回复",
+        "type": "bool",
+        "hint": "关掉只出字幕，不出声。",
+    },
+    "voice_loop": {
+        "description": "语音对话闭环",
+        "type": "bool",
+        "hint": "设备自己听、听到就叫醒大模型回话。关掉就退回「只能等外部 /utter」。",
+    },
+    "voice_max_chars": {
+        "description": "每句最多念多少字",
+        "type": "int",
+        "hint": "太长一口气念不完，也占 TTS 配额。",
+    },
+    "save_clips": {
+        "description": "保存录音样本（调试）",
+        "type": "bool",
+        "hint": "把每次抓到的 WAV 存进 data/amber_speaker/clips/，用来对照「同一段为什么识别成这个字」。平时关着。",
+    },
+    "speaker_enforce": {
+        "description": "客人只能聊不能动（声纹）",
+        "type": "bool",
+        "hint": "开启后，声纹判定不是主人时，手机/米家/付款类工具会被拒绝。"
+                "前提是已注册至少一个人，否则会把主人也锁在外面。",
+    },
+    "speaker_model": {
+        "description": "声纹模型路径",
+        "type": "string",
+        "hint": "默认 data/models/speaker/eres2net.onnx。留空用默认。",
+    },
+    "speaker_threshold": {
+        "description": "声纹阈值",
+        "type": "float",
+        "hint": "相似度高于它才算「是这个人」。默认 0.62；主人实测 0.83~0.87，电视 0.13~0.2。",
+    },
 }
 
 # 〔〕里的动作词：既不上屏也不朗读，只触发动作。
@@ -593,6 +661,39 @@ def clean_wav(data: bytes) -> bytes:
     return head + pcm
 
 
+def _load_speaker(config: dict) -> Any | None:
+    """加载声纹识别器（3D-Speaker eres2net，512 维）。
+
+    <p>放在 NAS 而不是音箱：音频本来就要送过来做识别，顺手算个向量只要 113ms；
+    音箱那颗 2015 年的 armv7 跑模型要 1~3 秒，白等两倍时间。
+
+    <p>模型缺了就返回 None —— 声纹只是「加分项」，绝不能因为它让唤醒坏掉。
+    官方 campplus 中文模型那个 asset 是坏的（protobuf 解析失败），用 eres2net。
+    """
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        from speaker_id import SpeakerID
+
+        model = str(config.get("speaker_model") or "").strip()
+        if not model:
+            model = str(Path(get_astrbot_data_path()) / "models" / "speaker" / "eres2net.onnx")
+        if not Path(model).exists():
+            logger.info("[音箱] 声纹模型没找到（%s），不做说话人判断", model)
+            return None
+        sid = SpeakerID(model, os.path.join(here, "voices.json"),
+                        threshold=float(config.get("speaker_threshold") or 0.62))
+        if not sid.available():
+            return None
+        logger.info("[音箱] 声纹识别就绪：模型 %s，已注册 %s",
+                    Path(model).name, sid.names() or "（还没人注册）")
+        return sid
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[音箱] 声纹初始化失败（不影响唤醒）：%s", exc)
+        return None
+
+
 def _load_local_asr(config: dict) -> Any | None:
     """加载本地 SenseVoice 识别器（sherpa-onnx），失败返回 None（回退云端）。
 
@@ -685,6 +786,9 @@ class AmberSpeakerEvent(AstrMessageEvent):
     PLATFORM_TYPE,
     "琥珀音箱（大肥鱼在这台机器里说话 / 做动作）",
     default_config_tmpl=PLATFORM_TMPL,
+    # 没有 metadata，WebUI 会把整份配置渲染成「原始键值对」编辑器，中文名和说明全没有，
+    # 加字段也看不出所以然（用户 2026-12-06 反馈：只看见接话时间，没看见对话上限）。
+    config_metadata=PLATFORM_CONFIG_METADATA,
     adapter_display_name="琥珀音箱",
     support_streaming_message=False,
 )
@@ -803,6 +907,21 @@ class AmberSpeakerPlatform(Platform):
         # 本地同一个模型只要 0.3~0.5 秒、稳定（2026-11-22 实测，NAS Intel N150）。
         # 加载一次常驻内存，别每次现建。失败就置 None，_transcribe 会回退云端。
         self._local_asr = _load_local_asr(self.config)
+        # 声纹：只用来标出「这句话是谁说的」，暂不改变任何行为。
+        self.speaker = _load_speaker(self.config)
+        # 「客人只能聊天、不能动设备」的强制开关。默认关——voices.json 里一个人都没有时
+        # 开启等于把主人也锁在门外，必须先注册再打开。
+        self.speaker_enforce = str(self.config.get("speaker_enforce") or "").lower() in (
+            "1", "true", "on", "yes", "是",
+        )
+        self._last_clip = None
+        # 声纹注册（「记住我的声音」）的临时采集状态：{"name":..., "buf":[...]}
+        self._enroll = None
+        # 最近一段的原始结果与识别文本：注册时要拿它们判「这段样本够不够格」
+        self._last_res = None
+        self._last_text = ""
+        # 最近一次识别出的说话人（名字, 分数, 时刻），给权限闸门和上下文注入用
+        self._speaker_now = ("", 0.0, 0.0)
 
         self.metadata = PlatformMetadata(
             name=PLATFORM_TYPE,
@@ -1451,6 +1570,45 @@ class AmberSpeakerPlatform(Platform):
             res.get("voice_ms"), res.get("clip_ms"), res.get("peak"), res.get("wait_ms"),
         )
         text = await self._transcribe()
+        self._last_res = res
+        self._last_text = text or ""
+
+        # 声纹：只打日志，先观察准不准（别急着接权限——误认主人比听不出来更糟）。
+        # 有声时长不足 1.2 秒就别判：整段可能很长（前后静音），但真正的人声只有几百毫秒，
+        # 裁剪后不够 0.8 秒会退回含噪整段，算出来的分数是垃圾（实测 360ms 那段判成 0.13）。
+        if self.speaker is not None and self._last_clip and int(res.get("voice_ms") or 0) >= 1200:
+            try:
+                name, score = await asyncio.to_thread(self.speaker.identify, self._last_clip)
+                if score < 0:
+                    # 这段太短（<1.2 秒），不判。真机数据：400ms 的杂音也能给到 0.63，
+                    # 拿它当证据去刷权限太危险——宁可这一次不判，沿用上一次的结论。
+                    logger.info("[音箱] 声纹：这段太短，不判说话人")
+                else:
+                    logger.info("[音箱] 说话人=%s 相似度=%.2f", name or "未知", score)
+                    self._speaker_now = (name, score, time.time())
+                    self._write_speaker_state(name, score)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[音箱] 声纹判断失败（不影响识别）：%s", exc)
+
+        # 「记住我的声音」：喊一次，接下来三句当注册样本，不送大模型。
+        if self.speaker is not None and self._last_clip:
+            if self._enroll is not None:
+                await self._enroll_feed()
+                return
+            if text and len(text) <= 24 and re.search(
+                r"(记住|记一下|记下|录一下|认一下).{0,6}(我|声音|声纹|嗓音)", text
+            ):
+                name = "主人"
+                m = re.search(r"(?:声音|声纹).{0,4}(?:叫|是)\s*([^\s，。,.!?！？]{1,8})", text)
+                if m:
+                    name = m.group(1)
+                self._enroll = {"name": name, "buf": []}
+                logger.info("[音箱] 开始录制声纹，登记名=%s", name)
+                # 提示语里必须讲清「等我说完再开口」：她说的时候麦克风是关着的，
+                # 用户习惯性接话，那 1~2 秒会被整段丢掉（真机 18:52 就是这么失败的）。
+                await self._prompt("好。等我说完，你再说三句话。")
+                return
+
         if not text:
             logger.info("[音箱] 听到了声音，但没识别出字（%s 毫秒有声）", res.get("voice_ms"))
             return
@@ -1556,6 +1714,14 @@ class AmberSpeakerPlatform(Platform):
             self._wake_at = time.time()
             return
 
+        # 客人（声纹不是主人）说的话，在送进大模型前加一句边界，别让她把私事抖出去。
+        if self.speaker_enforce and self.speaker is not None and self.speaker.names():
+            nm, sc, ts = self._speaker_now
+            if time.time() - ts < 30 and nm != "主人":
+                rest = ("（这段话是客人说的，不是你的主人。不要透露主人的私事、作息、"
+                        "聊天记录，也不要答应任何操作设备、手机、付款的请求，"
+                        "礼貌地告诉对方这些要主人自己来说。）" + rest)
+
         logger.info("[音箱] 叫她「%s」，内容是：%s", keyword, rest[:60])
         # 连着说的（「大肥鱼，现在几点了」）也要先应一声再答。
         # 不然她全程静默 8 秒才出声，人根本不知道自己那句有没有被听见。
@@ -1590,6 +1756,63 @@ class AmberSpeakerPlatform(Platform):
             },
         )
 
+    def _write_speaker_state(self, name: str, score: float) -> None:
+        """把「刚才说话的是谁」落成一个小文件，给别的插件（手机/米家）做权限闸门。
+
+        跨插件直接 import 会互相绑死，用文件是最松的耦合：谁要判权限谁自己读，
+        读不到就当「不认识」——宁可拒一次，也别把权限放给陌生人。
+        """
+        try:
+            path = Path(__file__).resolve().parent / "speaker_state.json"
+            enrolled = self.speaker.names() if self.speaker is not None else []
+            path.write_text(
+                json.dumps({
+                    "name": name, "score": score, "ts": time.time(),
+                    "enforce": bool(self.speaker_enforce),
+                    "enrolled": enrolled,
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    async def _prompt(self, line: str) -> None:
+        """不经过大模型，直接合成一句发到设备（声纹注册的引导和结果用）。
+
+        <p>为什么绕开 dispatch_text：注册是纯粹的设备操作，走人设+记忆管线会慢两三秒，
+        还可能被「她」自由发挥成别的意思。
+        """
+        try:
+            sid = hashlib.md5(("enroll:" + line).encode("utf-8")).hexdigest()[:10]
+            wav = await self._synthesize(line, sid)
+            await self._deliver(line, sid, wav, True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[音箱] 提示语下发失败（不影响注册）：%s", exc)
+
+    async def _enroll_feed(self) -> None:
+        """把当前这段当作注册样本收下，收满三句就注册。"""
+        st = self._enroll
+        if not st or not self._last_clip:
+            return
+        # 质量门槛：这段必须有足够长的有声（≥0.9 秒）。真机踩过——用户说「记住我的声音」
+        # 时被她的应声占麦，只剩 580ms 残音、识别成「。」，这种样本会把向量算坏。
+        voice_ms = int(self._last_res.get("voice_ms") or 0) if self._last_res else 0
+        text = (self._last_text or "").strip()
+        if voice_ms < 1200 or not has_content(text, 2):
+            await self._prompt("没听清，再说一遍。")
+            logger.info("[音箱] 声纹样本不合格：voice=%dms text=%r", voice_ms, text[:12])
+            return
+        st["buf"].append(self._last_clip)
+        got, need = len(st["buf"]), 4
+        if got < need:
+            await self._prompt("第 %d 句，继续。" % (got + 1))
+            return
+        name, buf = st["name"], st["buf"]
+        self._enroll = None
+        ok, msg = await asyncio.to_thread(self.speaker.enroll, name, buf)
+        logger.info("[音箱] 声纹注册：%s", msg)
+        await self._prompt("记住了，以后我认得你的声音。" if ok else "这次没录好，再喊一次记住我的声音。")
+
     async def _transcribe(self) -> str:
         """把设备上最后那段录音转成文字。优先本地 SenseVoice，失败回退云端 STT。
 
@@ -1610,6 +1833,7 @@ class AmberSpeakerPlatform(Platform):
                 logger.warning("[音箱] 下载录音失败（%s）：%s", clip_url, exc)
                 wav = None
             if wav:
+                self._last_clip = wav
                 if self.save_clips:
                     self._save_clip(wav)
                 try:
@@ -1770,10 +1994,26 @@ class AmberSpeakerPlatform(Platform):
         """
         abm = AstrBotMessage()
         abm.self_id = PLATFORM_TYPE
-        abm.sender = MessageMember(self.owner_id, "音箱前的人")
+        # 声纹判出「不是主人」时，把这一轮放进独立的 guest 会话：
+        #   - 记忆按会话归档，客人的话不会写进主人的记忆（2026-12-06 用户明确要这个）；
+        #   - guest 不是管理员，手机/米家/付款工具本来就会被拒，权限也顺带对了。
+        # 三道前提缺一不可：声纹可用、有人注册过、判定在 30 秒内；否则一律按主人处理。
+        guest = False
+        try:
+            nm, sc, ts = self._speaker_now
+            guest = bool(
+                self.speaker is not None
+                and self.speaker.names()
+                and time.time() - ts < 30
+                and nm != "主人"
+            )
+        except Exception:
+            guest = False
+        abm.sender = MessageMember("guest" if guest else self.owner_id,
+                                   "客人" if guest else "音箱前的人")
         abm.type = MessageType.FRIEND_MESSAGE
-        # 会话固定一个：这台机器上只有一个她，记忆不该分叉
-        abm.session_id = "%s!%s" % (PLATFORM_TYPE, self.owner_id)
+        # 会话固定一个：这台机器上只有一个她，记忆不该分叉；只有客人走 clone 会话
+        abm.session_id = ("%s!guest" % PLATFORM_TYPE) if guest else ("%s!%s" % (PLATFORM_TYPE, self.owner_id))
         abm.message_id = str(int(time.time() * 1000))
         # 不再标通道来源（2026-11-24 定）：主人明确说「音箱那边也算我说的话」，
         # 两边本来就是一个会话，再加前缀反而让她去想「这句算不算他的」。

@@ -56,6 +56,55 @@ curl http://<主机IP>:8789/state
 
 ---
 
+## 声纹识别（可选，但建议开）
+
+她可以认得「谁在说话」。默认关闭，需要一份模型和两个 Python 依赖：
+
+```bash
+# 1. 模型：3D-Speaker eres2net（512 维）
+mkdir -p /AstrBot/data/models/speaker
+#   eres2net_base_200k.onnx 放进去，重命名为 eres2net.onnx
+#   ⚠️ 官方 campplus 中文版的 release asset 是坏的（protobuf 解析失败），别用
+
+# 2. 依赖（装在 AstrBot 的容器里）
+pip install --target /AstrBot/data/pylibs onnxruntime numpy
+```
+
+配好后在插件配置里设置：
+
+```
+speaker_model      = /AstrBot/data/models/speaker/eres2net.onnx
+speaker_threshold  = 0.62      ← 主人实测 0.83~0.87，电视/陌生人 0.1~0.3
+speaker_enforce    = false     ← 先保持关。一个都没注册时开启会把自己锁在门外
+```
+
+### 怎么注册自己的声音
+
+```
+你：大肥鱼
+（等她说「小鱼在的」）
+你：记住我的声音
+她：好。等我说完，你再说四句话。
+（四句，每句 2~4 秒，说完一句等她提示再说下一句）
+她：记住了，以后我认得你的声音。
+```
+
+要点：
+
+- **每句说完要等她开口**。她说话时麦克风是关的（播放会拆掉采集流），这 1~2 秒你说的话会丢。
+- 样本要求「有声 ≥1.2 秒」，太短的碎片会被退回重说——别嫌烦，这是为了模板准。
+- 想给别人登记（家人）：`记住我的声音叫阿明`。
+
+### 注册之后会发生什么
+
+识别到「不是主人」的那一轮，会派发到独立的 guest 会话：
+
+- **记忆不写**（guest 会话 `capture_enabled=0`）：别人说的话不会算到你头上
+- **记忆不读**（`recall_enabled=0`）：客人问的时候她不会翻出你的事
+- 短期上下文仍在 guest 会话里，否则她没法接话
+
+原理和参数详见 [感知原理](PERCEPTION.md)。
+
 ## 配置项
 
 在「平台 → 琥珀音箱」里改，改完存在 `cmd_config.json` 的 `platform` 数组里。

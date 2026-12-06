@@ -1431,6 +1431,8 @@ void Pet::DrainCommands()
             if (was != speaking_)
                 LogLine(speaking_ ? "整段说话开始（待机肢体动作暂停）" : "整段说话结束（待机肢体动作恢复排队）");
         }
+        // 视线追踪开/关（唤醒态）。开的期间待机肢体动作压低，结束即恢复。
+        else if (command == "gaze") gazeActive_ = std::atoi(a.c_str()) != 0;
         // 舞台光晕强度（0~1）。0 = 纯透明，完全交给实体 LED 灯带；1 = 底部最亮。
         // 默认 0.5，让虚像「踩」在一束暖光里，又不会盖过实体蓝光。
         else if (command == "stage") stageGlow_ = std::min(1.0f, std::max(0.0f, std::strtof(a.c_str(), nullptr)));
@@ -1724,7 +1726,8 @@ void Pet::TickIdle(float dt)
         if (idleGestureIn_ < 2.0f) idleGestureIn_ = 2.0f;
     }
     else idleGestureIn_ -= dt;
-    if (idleGestureIn_ <= 0 && !speaking_ && mouthLevel_ <= 0.001f && gestures_ && gestures_->IsFinished())
+    if (idleGestureIn_ <= 0 && !speaking_ && !gazeActive_ && mouthLevel_ <= 0.001f
+            && gestures_ && gestures_->IsFinished())
     {
         static const char* kGestures[] = {
             // 大幅度（新增，权重占多数）
@@ -1781,7 +1784,9 @@ void Pet::TickIdle(float dt)
     // 让它在整段说话里保持开口那一刻的值，两头都不会跳。
     if (!speaking_)
     {
-        const float idleTarget = gesturing ? 0.25f : 1.0f;
+        // 视线追踪期间压到 0.35 并按 gesture 的节奏平滑；不压到 0，留呼吸感。
+        const float baseTarget = gazeActive_ ? 0.35f : 1.0f;
+        const float idleTarget = gesturing ? std::min(0.25f, baseTarget) : baseTarget;
         const float idleTau = gesturing ? 0.45f : 0.60f;
         idleScale_ += (idleTarget - idleScale_) * (1.0f - std::exp(-dt / idleTau));
     }

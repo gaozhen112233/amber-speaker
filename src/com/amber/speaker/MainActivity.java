@@ -2133,9 +2133,12 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
             boolean wasInInteraction = lastPhase == WakeState.PHASE_LISTENING
                     || lastPhase == WakeState.PHASE_SPEAKING;
             if (inInteraction && !wasInInteraction && Settings.gazeEnabled()) {
+                // 先把在场确认停掉：它每次确认会独占总相机 2~5 秒，视线根本抢不到。
+                if (presenceWatch != null) presenceWatch.pause();
                 gaze.start();
             } else if (!inInteraction && wasInInteraction) {
                 gaze.stop();
+                if (presenceWatch != null) presenceWatch.resume();
             }
             lastPhase = phase;
         }

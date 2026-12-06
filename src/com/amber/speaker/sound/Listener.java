@@ -52,12 +52,17 @@ public final class Listener {
     private static final int PRE_MS = 500;                 // 抓到人声前多留一段（原 350）
     private static final int TAIL_MS = 450;                // 说完再多录一点（原 300）
     /**
-     * 收尾静音：静多久算说完。短句用 700ms（响应快），长句按已说时长递增，
-     * 见 {@link #quietNeedMs(int)}。
+     * 收尾静音：静多久算说完。短句 1000ms，长句按已说时长递增，见 {@link #quietNeedMs(int)}。
+     *
+     * <p>2026-12-06 从 700/1100/1500 提到 1000/1400/1900：实测 28% 的相邻两段间隔 ≤5 秒，
+     * 也就是「一句话被句中换气切成了两三段」。后果不只是听着碎——<b>每段都要调一次大模型</b>，
+     * 一句话能烧三次调用、换来三句碎片回复。
+     *
+     * <p>代价是首次应答慢 0.3~0.4 秒（要等你真说完）。唤醒那一声是设备本地预录，不受影响。
      */
-    private static final int QUIET_END_MS = 700;           // 说不到 2 秒：700ms
-    private static final int QUIET_END_MID_MS = 1100;      // 说了 2 秒以上：1.1 秒
-    private static final int QUIET_END_LONG_MS = 1500;     // 说了 5 秒以上：1.5 秒
+    private static final int QUIET_END_MS = 1000;          // 说不到 2 秒：1.0 秒
+    private static final int QUIET_END_MID_MS = 1400;      // 说了 2 秒以上：1.4 秒
+    private static final int QUIET_END_LONG_MS = 1900;     // 说了 5 秒以上：1.9 秒
 
     /**
      * 这一句需要多长的静音才算说完。

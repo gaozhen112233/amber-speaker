@@ -10,7 +10,7 @@
 ![release](https://img.shields.io/github/v/release/gaozhen112233/amber-speaker?color=orange)
 ![license](https://img.shields.io/github/license/gaozhen112233/amber-speaker)
 
-[快速开始](docs/DEPLOY.md) · [硬件针脚](docs/HARDWARE.md) · [AstrBot 接线](docs/ASTRBOT.md) · [可改设置](docs/SETTINGS.md) · [HTTP API](docs/API.md) · [故障排查](docs/TROUBLESHOOTING.md) · [发布包](https://github.com/gaozhen112233/amber-speaker/releases/latest)
+[快速开始](docs/DEPLOY.md) · [硬件针脚](docs/HARDWARE.md) · [AstrBot 接线](docs/ASTRBOT.md) · [感知原理](docs/PERCEPTION.md) · [可改设置](docs/SETTINGS.md) · [HTTP API](docs/API.md) · [故障排查](docs/TROUBLESHOOTING.md) · [发布包](https://github.com/gaozhen112233/amber-speaker/releases/latest)
 
 </div>
 
@@ -34,10 +34,12 @@
 | 能力         | 说明                                                  |
 | ---------- | --------------------------------------------------- |
 | **语音唤醒**   | 喊「大肥鱼」就能叫醒。按拼音匹配，容忍近音字（SenseVoice 会把她自己的名字识别成「大菲鱼」） |
-| **连续对话**   | 应一声之后，20 秒内不用再喊名字；最多连续 4 轮，防电视声续聊                   |
+| **连续对话**   | 应一声之后，30 秒内不用再喊名字；最多 8 轮，防电视声续聊                   |
+| **声纹识别**   | 认得谁在说话：主人 0.83~0.87，电视/陌生人 0.1~0.3。别人说话**不写进你的记忆**（[原理](docs/PERCEPTION.md)） |
 | **走近唤醒**   | PIR 检测到人靠近，直接出声打招呼（不要求正对摄像头）                        |
 | **在场搭话**   | 人在旁边待够 5 分钟，她主动理你；50 分钟冷却、只在 10:00–23:00            |
-| **视线跟随**   | 说话和听的时候，眼睛跟着镜头里的人转（硬件人脸检测，不取帧、不落盘）                  |
+| **视线跟随**   | 说话和听的时候，眼睛跟着镜头里的人转（自己从预览帧找脸，不认人、不取帧、不落盘）            |
+| **在场判定**   | 靠 PIR/声音/触摸累积证据，**安静 5 分钟才开一次相机确认**，最多两次，平时相机不动            |
 | **AI 识物**    | 说「你看看我手里拿的什么」，她拍一帧交给视觉模型回答；默认不限次数、不限间隔（可调），不落盘 |
 | **待机动作**   | 不是播动画，是持续驱动物理输入：呼吸、重心、尾巴、眼球微动，7 套节奏                 |
 | **26 段动作** | 点头、歪头、晃尾巴、大幅度手势…… 由一句话里的〔动作词〕驱动                     |
