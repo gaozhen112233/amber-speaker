@@ -66,6 +66,14 @@ set_target_properties(Framework PROPERTIES SOURCES "${FRAMEWORK_SOURCES}")
 # 补丁版放在 jni/local，头文件仍在 SDK 里，所以要把那个目录加进搜索路径。
 target_include_directories(Framework PRIVATE "${FRAMEWORK}/src/Rendering/OpenGL")
 
+# libfacedetection：纯 C++ 的人脸检测（BSD-3），模型编进源码里，不依赖任何运行时。
+# 为什么用它：这颗 QCamera 的硬件人脸检测不投递 metadata，系统 FaceDetector 对侧脸几乎无效，
+# 而它支持 NEON、320x240 只要百来毫秒，正好用在做「在场确认」这种一秒一次的场景。
+set(LIBFACEDETECTION_SRC
+  third_party/libfacedetection/src/facedetectcnn.cpp
+  third_party/libfacedetection/src/facedetectcnn-data.cpp
+  third_party/libfacedetection/src/facedetectcnn-model.cpp)
+
 add_library(ambergl SHARED
   src/Model.cpp
   src/Model.hpp
@@ -73,13 +81,17 @@ add_library(ambergl SHARED
   src/LibmHardFloatArmv7.cpp
   src/AssetsAndroid.cpp
   src/AssetsAndroid.hpp
-  src/jni.cpp)
+  src/jni.cpp
+  ${LIBFACEDETECTION_SRC})
 
 target_include_directories(ambergl PRIVATE
   src
+  third_party/libfacedetection/src
   "${CSM_ROOT}/Samples/OpenGL/thirdParty/stb")
 
-target_compile_options(ambergl PRIVATE -fexceptions)
+target_compile_options(ambergl PRIVATE -fexceptions -O3)
+# NEON：ARMv7 上把卷积加速一档（A7 没有 INT8 dot product，库会退化成普通乘加，但仍有收益）
+target_compile_definitions(ambergl PRIVATE _ENABLE_NEON)
 target_link_libraries(ambergl
   Framework
   Live2DCubismCore

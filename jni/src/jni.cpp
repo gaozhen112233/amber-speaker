@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "AssetsAndroid.hpp"
+#include "facedetectcnn.h"
 #include "Model.hpp"
 
 #include <CubismFramework.hpp>
@@ -271,6 +272,76 @@ Java_com_amber_speaker_sensor_NativeHum_grab(JNIEnv*, jclass, jint fd)
 {
     if (fd < 0) return -1;
     return ::ioctl(fd, kEvIocGrab, 1);
+}
+
+
+// ---- 人脸检测（libfacedetection）----
+// 入参是 NV21 预览帧。库要求 BGR 三通道，所以这里顺手转一份；
+// 后摄是 180° 倒装的（契约 §4.5.1），转换时直接写旋转后的位置，省一次遍。
+// 返回 {张数, x, y, w, h, 置信度}，没检测到就是 {0,...}。
+JNIEXPORT jintArray JNICALL
+Java_com_amber_speaker_gl_Native_detectFaces(JNIEnv* env, jclass, jbyteArray nv21, jint w, jint h)
+{
+    jintArray out = env->NewIntArray(6);
+    jint vals[6] = {0, 0, 0, 0, 0, 0};
+    if (nv21 == nullptr || w <= 0 || h <= 0) {
+        env->SetIntArrayRegion(out, 0, 6, vals);
+        return out;
+    }
+    const jsize len = env->GetArrayLength(nv21);
+    if (len < (jsize)(w * h * 3 / 2)) {
+        env->SetIntArrayRegion(out, 0, 6, vals);
+        return out;
+    }
+
+    static std::vector<unsigned char> yuv;
+    static std::vector<unsigned char> bgr;
+    static unsigned char resultBuf[FACEDETECTION_RESULT_BUFFER_SIZE];
+    yuv.resize((size_t)len);
+    bgr.resize((size_t)w * h * 3);
+    env->GetByteArrayRegion(nv21, 0, len, reinterpret_cast<jbyte*>(yuv.data()));
+
+    const int frameSize = w * h;
+    for (int j = 0; j < h; j++) {
+        const int uvRow = frameSize + (j >> 1) * w;
+        int u = 0, v = 0;
+        for (int i = 0; i < w; i++) {
+            const int yp = j * w + i;
+            int y = (int)yuv[yp] - 16;
+            if (y < 0) y = 0;
+            if ((i & 1) == 0) {
+                const int uvIdx = uvRow + (i & ~1);
+                if (uvIdx + 1 < frameSize * 3 / 2) {
+                    v = (int)yuv[uvIdx] - 128;
+                    u = (int)yuv[uvIdx + 1] - 128;
+                }
+            }
+            int r = (298 * y + 409 * v + 128) >> 8;
+            int g = (298 * y - 100 * u - 208 * v + 128) >> 8;
+            int b = (298 * y + 516 * u + 128) >> 8;
+            if (r < 0) r = 0; if (r > 255) r = 255;
+            if (g < 0) g = 0; if (g > 255) g = 255;
+            if (b < 0) b = 0; if (b > 255) b = 255;
+            const int dst = ((h - 1 - j) * w + (w - 1 - i)) * 3;
+            bgr[dst] = (unsigned char)b;
+            bgr[dst + 1] = (unsigned char)g;
+            bgr[dst + 2] = (unsigned char)r;
+        }
+    }
+
+    int* p = facedetect_cnn(resultBuf, bgr.data(), w, h, w * 3);
+    const int count = (p != nullptr) ? p[0] : 0;
+    if (count > 0) {
+        const short* face = reinterpret_cast<const short*>(resultBuf + 4);
+        vals[0] = count;
+        vals[1] = face[0];
+        vals[2] = face[1];
+        vals[3] = face[2];
+        vals[4] = face[3];
+        vals[5] = face[6] > 0 ? face[6] : face[4];
+    }
+    env->SetIntArrayRegion(out, 0, 6, vals);
+    return out;
 }
 
 }  // extern "C"

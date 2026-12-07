@@ -43,4 +43,12 @@ public final class Native {
     static native void command(long handle, String command);
 
     static native void destroy(long handle);
+
+    /**
+     * 人脸检测（libfacedetection，纯本地）。
+     *
+     * @param nv21 预览帧（NV21）
+     * @return {张数, x, y, w, h, 置信度}；没检测到张数为 0
+     */
+    public static native int[] detectFaces(byte[] nv21, int width, int height);
 }

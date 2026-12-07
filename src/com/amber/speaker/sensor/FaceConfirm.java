@@ -1,8 +1,12 @@
 package com.amber.speaker.sensor;
 
+import com.amber.speaker.gl.Native;
+
 import android.content.Context;
 import android.graphics.SurfaceTexture;
+import android.graphics.Bitmap;
 import android.hardware.Camera;
+import android.media.FaceDetector;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -63,6 +67,14 @@ public final class FaceConfirm {
 
     /** 离屏 preview 目标。没有它摄像头不出帧，人脸检测就没有数据可检测（关键坑）。 */
     private SurfaceTexture previewTexture;
+    // 软件人脸检测（预览帧 + FaceDetector）：HAL 那条在这颗芯片上不投递 metadata。
+    private byte[] scanBuf;
+    private int[] scanRgb;
+    private Bitmap scanBmp;
+    private FaceDetector scanFd;
+    private int scanTick;
+    /** 相机打不开时给上层的结果：-2 表示「没结论」，不是「没人」。 */
+    public static final float UNKNOWN_WIDTH = -2f;
 
     private Camera camera;
     private final Runnable giveUp = new Runnable() {
@@ -149,8 +161,8 @@ public final class FaceConfirm {
             // 打不开相机≠没人：这条路径是因为相机被别的消费者占着（在场确认、视线追踪、
             // 拍一张），原来说"按不是人处理"，于是视线一占相机就被判成"人走了"，
             // 她转头就不认人。改成「没结论」——保持上一次已知状态，谁也别改。
-            Log.w(TAG, "开摄像头失败：" + e.getMessage() + " —— 按「不是人」处理");
-            finish(false);
+            Log.w(TAG, "开摄像头失败：" + e.getMessage() + " —— 这次没结论（不是「没人」）");
+            finishUnknown();
             return;
         }
         camera = cam;
@@ -182,7 +194,46 @@ public final class FaceConfirm {
                     }
                 }
             });                                  // 3. 注册 listener
-            cam.startFaceDetection();            // 4. 最后启动
+            cam.startFaceDetection();            // 4. 最后启动（HAL 不投递时当兜底）
+
+            // 真干活的是这条：自己从预览帧里找脸。与 GazeTracker 同一套，见 FaceScan。
+            scanBuf = FaceScan.newBuffer();
+            scanRgb = new int[FaceScan.W * FaceScan.H];
+            scanBmp = Bitmap.createBitmap(FaceScan.W, FaceScan.H, Bitmap.Config.RGB_565);
+            scanFd = new FaceDetector(FaceScan.W, FaceScan.H, 1);
+            cam.addCallbackBuffer(scanBuf);
+            cam.setPreviewCallbackWithBuffer(new Camera.PreviewCallback() {
+                @Override
+                public void onPreviewFrame(byte[] data, Camera c) {
+                    if (data != null) {
+                        if ((++scanTick % 2) == 0) {
+                            // 先用 libfacedetection（CNN，侧脸也认），失败再用系统 FaceDetector 兜底。
+                            int[] cnn = Native.detectFaces(data, FaceScan.W, FaceScan.H);
+                            if (cnn != null && cnn[0] > 0) {
+                                float w = Math.min(1000f, cnn[3] * 2f / FaceScan.W * 1000f);
+                                maxWidth = w;
+                                Log.i(TAG, "libface 检测到 " + cnn[0] + " 张脸，框 " + cnn[3] + "×" + cnn[4]
+                                        + " 置信 " + cnn[5] + " → 确认有人");
+                                finish(true);
+                                return;
+                            }
+                            float[] hit = FaceScan.find(data, scanRgb, scanBmp, scanFd);
+                            if (hit != null) {
+                                // 框宽换算成 HAL 那套 -1000~1000 的比例，供 §8.7 估距离
+                                float w = Math.min(1000f, hit[2] * 2f / FaceScan.W * 1000f);
+                                maxWidth = w;
+                                Log.i(TAG, "系统 FaceDetector 兜底命中，框宽 " + w + " → 确认有人");
+                                finish(true);
+                                return;
+                            }
+                        }
+                        try {
+                            c.addCallbackBuffer(data);
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                }
+            });
         } catch (RuntimeException e) {
             Log.w(TAG, "人脸检测启不起来：" + e.getMessage() + " —— 按「不是人」处理");
             finish(false);
@@ -197,12 +248,25 @@ public final class FaceConfirm {
         main.postDelayed(giveUp, CONFIRM_TIMEOUT_MS);
     }
 
+    /** 相机打不开：回一个「没结论」，让上层保持原判定，别把人当走了。 */
+    private void finishUnknown() {
+        finishWith(false, UNKNOWN_WIDTH);
+    }
+
     /** 收尾：关摄像头、摘回调、回结果。可重入（open 失败和超时都会走到这）。 */
-    private synchronized void finish(boolean human) {
+    private void finish(boolean human) {
+        finishWith(human, maxWidth);
+    }
+
+    private synchronized void finishWith(boolean human, float width) {
         Camera cam = camera;
         camera = null;
         main.removeCallbacks(giveUp);
         if (cam != null) {
+            try {
+                cam.setPreviewCallbackWithBuffer(null);
+            } catch (RuntimeException ignored) {
+            }
             try {
                 cam.stopFaceDetection();
                 cam.stopPreview();
@@ -219,13 +283,15 @@ public final class FaceConfirm {
         pending = null;
         SizedListener sized = sizedPending;
         sizedPending = null;
-        float width = human ? maxWidth : -1;
+        float reported = human ? width : (width == UNKNOWN_WIDTH ? UNKNOWN_WIDTH : -1f);
         maxWidth = -1;
         if (listener != null) {
+            // 走近确认只要一个 bool：打不开相机就是不唤醒（保持离开），这里给 false 是对的。
             listener.onConfirmed(human);
         }
         if (sized != null) {
-            sized.onConfirmed(human, width);
+            // 在场确认要能区分「没人」和「没结论」：-2 表示相机没打开，上层不该判离开。
+            sized.onConfirmed(human, reported);
         }
     }
 }

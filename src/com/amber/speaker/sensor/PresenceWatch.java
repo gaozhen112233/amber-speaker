@@ -49,6 +49,11 @@ public final class PresenceWatch {
     // 才判离开。屋里没人时相机完全不动，既不抢视线追踪，也不白费电。
     private static final long SILENCE_BEFORE_CHECK_MS = 300000;   // 静默 5 分钟才确认
     private static final long CONFIRM_RETRY_MS = 30000;           // 两次确认间隔 30 秒
+    /**
+     * PIR 触发时，若「上一次有人在的证据」已经过去这么久，就算「重新出现」——
+     * 人出去一趟再回来才会打招呼；一直待在旁边动来动去不会反复喊。
+     */
+    private static final long REAPPEAR_AFTER_MS = 180000;         // 安静 3 分钟算重新出现
     private static final int CONFIRM_ATTEMPTS = 2;                // 连确认两次没人 → 离开
 
     /**
@@ -106,6 +111,9 @@ public final class PresenceWatch {
     private boolean checking = false;
     /** 静默期里连续「确认不到人」的次数，达到 CONFIRM_ATTEMPTS 才判离开。 */
     private int quietMisses = 0;
+    /** 静默期里「相机打不开/没结论」的次数。这不等于没人，攒到上限就不再追着开相机。 */
+    private int quietUnknown = 0;
+    private static final int UNKNOWN_GIVEUP = 3;
     /**
      * 交互期间暂停周期确认。
      *
@@ -182,11 +190,8 @@ public final class PresenceWatch {
                         + (quietMisses + 1) + " 次）");
                 scheduleCheck();
             }
-            if (lastSeenAt >= 0 && now - lastSeenAt >= ABSENT_AFTER_MS) {
-                Log.i(TAG, "超时判离开：已有 " + (now - lastSeenAt) / 1000 + " 秒没有「有人在」的证据");
-                setPresent(false);
-                return;
-            }
+            // 2026-12-07 去掉 10 分钟硬超时：用户担心「万一摄像头一直没确认到就误判人离开」。
+            // 现在只有「两次相机确认都没人」才判离开；相机打不开则是「没结论」，保持在场。
             main.postDelayed(tickTask, TICK_MS);
         }
     };
@@ -252,11 +257,19 @@ public final class PresenceWatch {
      * @return true 表示「之前判过离开，这是回来的第一下」
      */
     public synchronized boolean onMotionArrival() {
-        boolean arrival = !present;
         long now = android.os.SystemClock.elapsedRealtime();
-        Log.i(TAG, "PIR 运动：" + (arrival ? "之前判过离开（" + (lastSeenAt < 0 ? "∞"
-                : (now - lastSeenAt) / 1000 + " 秒无证据") + "）→ 算重新出现"
-                : "人还在场（present=true）→ 只是活动了一下"));
+        // 判据改成「这次运动之前，安静了多久」，不再看 present。
+        // 2026-12-07 的坑：昨天把在场改成证据累积后，present 会长期保持 true（人一直在屋里
+        // 说话/走动），于是 PIR 每次都被判成"人还在场，只是活动了一下"，靠近唤醒从此不触发。
+        // 旧实现能"用"，靠的其实是每 20 秒一次的人脸确认频繁失败把 present 打回 false —— 那是 bug。
+        // 2026-12-07 定案（用户）：靠近唤醒只看「当前是不是离开状态」。
+        // 在场由 PIR / 对话 / 唤醒词维持 —— 只要有一条证据就延长 5 分钟；证据断了才开相机
+        // 确认两次。所以 present 本身已经是可信信号，不需要再叠一层「安静多久」。
+        boolean arrival = !present;
+        Log.i(TAG, "PIR 运动：" + (arrival
+                ? "离开状态 → 算重新出现，可以打招呼"
+                : "在场状态（最近一次证据 " + (lastSeenAt < 0 ? "∞" : (now - lastSeenAt) / 1000 + " 秒前")
+                        + "）→ 只是活动了一下"));
         onMotion();
         return arrival;
     }
@@ -381,8 +394,14 @@ public final class PresenceWatch {
                             if (human) {
                                 touch();  // 确认到人脸：人还在
                                 quietMisses = 0;
+                                quietUnknown = 0;
+                            } else if (width == FaceConfirm.UNKNOWN_WIDTH) {
+                                // 相机没打开：没结论。既不算「没人」，也不刷新证据。
+                                quietUnknown++;
+                                Log.i(TAG, "确认没结论（相机不可用），累计 " + quietUnknown);
                             } else {
                                 quietMisses++;
+                                Log.i(TAG, "确认没人，累计 " + quietMisses + "/" + CONFIRM_ATTEMPTS);
                             }
                             faceListener.onFaceWidth(human ? width : -1);
                             // 无论确认到与否，先判是否该「离开」，再安排下一次确认
@@ -402,7 +421,9 @@ public final class PresenceWatch {
                             if (human) {
                                 touch();  // 确认到人脸：人还在
                                 quietMisses = 0;
+                                quietUnknown = 0;
                             } else {
+                                // 这条分支不带宽度信息（只看 bool），无法区分「没结论」，按没人算。
                                 quietMisses++;
                             }
                             // 无论确认到与否，先判是否该「离开」，再安排下一次确认
@@ -417,12 +438,15 @@ public final class PresenceWatch {
     /** 确认回调后：判断是否超时该判离开；还在场则安排下一次确认。 */
     private void reevaluate() {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (present && lastSeenAt >= 0 && now - lastSeenAt >= ABSENT_AFTER_MS) {
-            setPresent(false);  // 太久没「运动/人脸」证据，判离开
-            return;
-        }
+        // 不再按「多久没有证据」判离开：证据断了只是去确认，确认结果说了算。
         if (!present) {
             quietMisses = 0;
+            quietUnknown = 0;
+            return;
+        }
+        // 相机连续打不开 → 停手，保持在场。宁可「以为你还在」也不误判离开（用户 2026-12-07 要求）。
+        if (quietUnknown >= UNKNOWN_GIVEUP) {
+            Log.i(TAG, "相机连续 " + quietUnknown + " 次不可用，停止确认，保持在场");
             return;
         }
         // 连续两次都没确认到人 → 真的走了。
