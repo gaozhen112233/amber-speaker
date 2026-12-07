@@ -1913,6 +1913,8 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         boolean busy = busyForListen();
         // 对时年龄（秒，-1 = 本进程还没对过）。调参台/看门狗靠它判断「时间是不是在漂」。
         final long clockAge = Clock.syncAgeMs();
+        // 距最后一条「在场证据」多少秒（-1 = 从没有过）。排查「她为什么判我走了」看这个。
+        final long evidenceAge = presenceWatch == null ? -1 : presenceWatch.evidenceAgeMs();
         return "{\"ok\":true,\"contract\":\"1.49\",\"screen\":\"" + (screenOff ? "off" : "on") + "\",\"speaking\":"
                 + (speaking ? "true" : "false")
                 + ",\"audio\":" + (voiced ? "true" : "false")
@@ -1923,6 +1925,7 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
                 + ",\"received\":" + received
                 + ",\"phase\":\"" + (wake == null ? "idle" : wake.phaseName()) + "\""
                 + ",\"present\":" + (wake != null && wake.presentNow())
+                + ",\"evidence_age\":" + (evidenceAge < 0 ? -1 : evidenceAge / 1000)
                 + ",\"presence_s\":" + (wake == null ? -1 : wake.presentForSec())
                 + ",\"clock_ok\":" + Clock.trusted()
                 + ",\"minute\":" + Clock.minuteOfDay()

@@ -45,16 +45,24 @@ public final class GazeTracker {
     private static final String TAG = "GazeTracker";
 
     /** 连续多少毫秒检测不到脸，才平滑回正视（§4.5 定的 200ms）。 */
-    private static final long LOST_RESET_MS = 200;
+    // 200ms 太短：HAL 回调约 6fps（间隔 170ms），偶发丢一两帧就会触发「回正」，
+    // 下一帧又偏回去 —— 视觉上就是「突然低头/回正，然后又抬回来」。放宽到 800ms。
+    private static final long LOST_RESET_MS = 800;
 
     /** 平滑回正的总时长。 */
-    private static final long RECENTER_MS = 400;
+    private static final long RECENTER_MS = 600;
 
     /** 眼球目标值的低通系数（每帧 0~1，越小越跟手但越抖）。 */
     private static final float EYE_SMOOTH = 0.35f;
 
     /** 头随俯仰跟随的系数（FaceAngleY 只跟 y，不跟 x——左右转头会显得僵硬）。 */
     private static final float HEAD_Y_GAIN = 0.5f;
+
+    /** HAL 框的归一化宽度下限（rect 是 ±1000 坐标系）。太小的框基本是误检。 */
+    private static final float MIN_FACE_W = 120f;
+
+    /** 目标值单次最大跳变。防止某一帧的畸形框把头/眼瞬间拉到极限（表现为「突然低头又抬回来」）。 */
+    private static final float MAX_TARGET_JUMP = 0.30f;
 
     /** 命令出口。见类的说明：可从任意线程调。 */
     public interface Sink {
@@ -103,6 +111,16 @@ public final class GazeTracker {
     private int frameCount;
     /** 预览帧回调计数，用来区分「没检测到脸」和「根本没收到帧」。 */
     private int pvcCount;
+    /**
+     * HAL 人脸检测最近一次回调的时刻。
+     *
+     * <p>2026-12-08 发现：HAL 不是不投递，而是<b>没有预览帧就不出 metadata</b>。
+     * 挂上 setPreviewCallbackWithBuffer 之后 HAL 立刻开始回调（在场确认那边框宽 545 就是它给的）。
+     * 所以这里让 HAL 当主路（ISP 里算，≈0 CPU），软件检测退成「HAL 2 秒没动静才跑」的兜底。
+     */
+    private volatile long halSeenAt = -1;
+    private int halLogTick;
+    private int swLogTick;
     private Camera.PreviewCallback previewCb;
 
     public GazeTracker(Context app, Sink sink) {
@@ -249,6 +267,11 @@ public final class GazeTracker {
      * 避免每帧都往 0 拽（那样人会看到眼球来回抽）。
      */
     private void detectFace(byte[] nv21) {
+        // HAL 两秒内有回调就用它的结果，别再让软件检测抢 CPU（320×240 一次 30~60ms）。
+        long halAge = android.os.SystemClock.elapsedRealtime() - halSeenAt;
+        if (halSeenAt > 0 && halAge < 2000) {
+            return;
+        }
         if ((++frameCount % DETECT_EVERY) != 0) {
             return;
         }
@@ -269,10 +292,14 @@ public final class GazeTracker {
             android.graphics.PointF mid = new android.graphics.PointF();
             f.getMidPoint(mid);
             // 画面中心为原点归一化到 ±1，与 targetX/Y 的语义一致
-            targetX = (mid.x - PV_W / 2f) / (PV_W / 2f);
-            targetY = (mid.y - PV_H / 2f) / (PV_H / 2f);
+            targetX = clampJump((mid.x - PV_W / 2f) / (PV_W / 2f), targetX);
+            targetY = clampJump((mid.y - PV_H / 2f) / (PV_H / 2f), targetY);
             lastSeenAt = android.os.SystemClock.elapsedRealtime();
             recenterStart = -1;
+            if ((++swLogTick % 20) == 0) {
+                Log.i(TAG, "SW 脸在 (" + String.format("%.2f", targetX)
+                        + ", " + String.format("%.2f", targetY) + ")  HAL 已静默 " + halAge + "ms");
+            }
             if (frameCount % (DETECT_EVERY * 20) == 0) {
                 Log.i(TAG, "低端检测：脸在 (" + String.format("%.2f", targetX)
                         + ", " + String.format("%.2f", targetY) + ")");
@@ -324,6 +351,10 @@ public final class GazeTracker {
         if (faces == null || faces.length == 0) {
             return;
         }
+        halSeenAt = android.os.SystemClock.elapsedRealtime();
+        if ((++halLogTick % 40) == 0) {
+            Log.i(TAG, "HAL 有回调（" + faces.length + " 张）");
+        }
         // 多脸时挑最靠画面中心、最大的那张（简单起见取第一张最大的）
         Camera.Face best = null;
         for (Camera.Face f : faces) {
@@ -337,8 +368,20 @@ public final class GazeTracker {
         if (best == null) {
             return;
         }
-        targetX = best.rect.centerX() / 1000f;
-        targetY = best.rect.centerY() / 1000f;
+        // 太小的框基本是误检（墙上花纹、屏幕反光）：直接忽略，别让它拉低/拉高视线。
+        if (best.rect.width() < MIN_FACE_W) {
+            return;
+        }
+        targetX = clampJump(best.rect.centerX() / 1000f, targetX);
+        targetY = clampJump(best.rect.centerY() / 1000f, targetY);
+        if ((halLogTick % 20) == 0) {
+            Log.i(TAG, "HAL 目标 (" + String.format("%.2f", targetX)
+                    + ", " + String.format("%.2f", targetY) + ")");
+        }
+        if ((halLogTick % 20) == 0) {
+            Log.i(TAG, "HAL 目标 (" + String.format("%.2f", targetX)
+                    + ", " + String.format("%.2f", targetY) + ")");
+        }
         lastSeenAt = android.os.SystemClock.elapsedRealtime();
         recenterStart = -1;
     }
@@ -389,6 +432,13 @@ public final class GazeTracker {
         sink.send("set ParamEyeBallX " + fmt(x));
         sink.send("set ParamEyeBallY " + fmt(y));
         sink.send("set FaceAngleY " + fmt(curHeadY));
+    }
+
+    /** 目标值限速：单次变化不超过 MAX_TARGET_JUMP，避免畸形框把视线瞬移。 */
+    private static float clampJump(float next, float prev) {
+        if (next > prev + MAX_TARGET_JUMP) return prev + MAX_TARGET_JUMP;
+        if (next < prev - MAX_TARGET_JUMP) return prev - MAX_TARGET_JUMP;
+        return next;
     }
 
     private static String fmt(float v) {
