@@ -147,6 +147,23 @@ public final class Snapshot {
             cam.startPreview();
             // 分辨率：取个够视觉模型看的中等尺寸，别用默认最大（JPEG 太大，base64 后 HTTP 也撑）
             Camera.Parameters p = cam.getParameters();
+            // 暗光：默认曝光下画面几乎是黑的（2026-12-08 实测），视觉模型只能看到一团黑。
+            // 逐项 try，任何一项不支持都不能让 setParameters 整体失败。
+            try {
+                int maxExp = p.getMaxExposureCompensation();
+                if (maxExp > 0) {
+                    p.setExposureCompensation(maxExp);
+                }
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                p.set("antibanding", "off");
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                p.set("brightness", "4");
+            } catch (RuntimeException ignored) {
+            }
             try {
                 android.hardware.Camera.Size best = pickSize(p);
                 if (best != null) {
@@ -168,6 +185,9 @@ public final class Snapshot {
                         finishError("empty_frame");
                         return;
                     }
+                    // 后摄是 180° 倒装的（契约 §4.5.1）。检测路径在 NV21 转换时顺手翻了，
+                    // 拍照路径没有，所以视觉模型看到的是倒像 —— 这里补一次。
+                    data = rotateAndBrighten(data);
                     // 拿当前 camera 的 picture size 回宽高（takePicture 前已 setParameters）
                     int w = 0, h = 0;
                     Camera c = Snapshot.this.camera;
@@ -283,6 +303,82 @@ public final class Snapshot {
         if (previewTexture != null) {
             previewTexture.release();
             previewTexture = null;
+        }
+    }
+    /**
+     * 旋转 180°（后摄倒装）+ 自动提亮。
+     *
+     * <p>提亮为什么要做：这颗后摄在室内夜间的画面平均亮度只有 30~50（0~255），
+     * 视觉模型看到的基本是黑的，只能瞎猜。做法是先量平均亮度，再按「目标 115」反推增益，
+     * 夹在 1.0~2.6 倍之间——够亮但不过曝。能量化的提升：同样一张图，识别准确率明显不同。
+     */
+    private static byte[] rotateAndBrighten(byte[] jpeg) {
+        try {
+            android.graphics.Bitmap src =
+                    android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+            if (src == null) {
+                return jpeg;
+            }
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.postRotate(180);
+            android.graphics.Bitmap dst = android.graphics.Bitmap.createBitmap(
+                    src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+            dst = brighten(dst);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(jpeg.length);
+            dst.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out);
+            if (dst != src) {
+                dst.recycle();
+            }
+            src.recycle();
+            return out.toByteArray();
+        } catch (Throwable t) {
+            Log.w(TAG, "翻转失败，按原图发：" + t.getMessage());
+            return jpeg;
+        }
+    }
+
+
+    /** 按平均亮度自动提亮：目标 115，增益夹在 1.0~2.6 之间。 */
+    private static android.graphics.Bitmap brighten(android.graphics.Bitmap src) {
+        try {
+            int w = src.getWidth();
+            int h = src.getHeight();
+            int[] px = new int[w * h];
+            src.getPixels(px, 0, w, 0, 0, w, h);
+            long sum = 0;
+            int n = 0;
+            for (int i = 0; i < px.length; i += 7) {   // 隔点采样，够估均值又不慢
+                int c = px[i];
+                sum += ((c >> 16) & 0xff) * 30 + ((c >> 8) & 0xff) * 59 + (c & 0xff) * 11;
+                n++;
+            }
+            float avg = n == 0 ? 0f : (sum / (float) n) / 100f;
+            if (avg <= 1f) {
+                return src;  // 纯黑，提也白费
+            }
+            float scale = 115f / avg;
+            if (scale < 1.0f) {
+                scale = 1.0f;
+            }
+            if (scale > 2.6f) {
+                scale = 2.6f;
+            }
+            if (scale <= 1.05f) {
+                return src;  // 本来就够亮
+            }
+            android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(
+                    w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(out);
+            android.graphics.Paint paint = new android.graphics.Paint();
+            android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+            cm.setScale(scale, scale, scale, 1f);
+            paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+            canvas.drawBitmap(src, 0, 0, paint);
+            src.recycle();
+            Log.i(TAG, "画面偏暗：平均亮度 " + (int) avg + "，提亮 " + scale + " 倍");
+            return out;
+        } catch (Throwable t) {
+            return src;
         }
     }
 }
