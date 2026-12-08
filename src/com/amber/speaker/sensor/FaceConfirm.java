@@ -175,6 +175,29 @@ public final class FaceConfirm {
 
             Camera.Parameters p = cam.getParameters();
             p.set("face-detection", "on");       // 1. 先写参数
+            // 晚上室内光线下画面几乎是黑的（2026-12-08 抓到一帧：全黑，只有反光），
+            // 人脸检测自然一次都认不出。先把曝光拉到最大、帧率压到 10fps（单帧曝光更长），
+            // 再关掉 antibanding（某些灯下会压曝光）。逐项 try：任何一项不支持都不能
+            // 把整个 setParameters 搞失败，否则相机直接起不来。
+            try {
+                int maxExp = p.getMaxExposureCompensation();
+                if (maxExp > 0) {
+                    p.setExposureCompensation(maxExp);
+                }
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                p.setPreviewFpsRange(10000, 15000);
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                p.set("antibanding", "off");
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                p.set("brightness", "4");
+            } catch (RuntimeException ignored) {
+            }
             cam.setParameters(p);
             cam.startPreview();                  // 2. preview 起来之后
             cam.setFaceDetectionListener(new Camera.FaceDetectionListener() {

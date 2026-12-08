@@ -1187,6 +1187,7 @@ class AmberSpeakerPlatform(Platform):
             self._tts_fail_at = time.time()
             return ""
 
+        t_tts = time.time()
         try:
             path = await asyncio.wait_for(provider.get_audio(line), timeout=self.tts_timeout)
         except asyncio.TimeoutError:
@@ -1200,6 +1201,7 @@ class AmberSpeakerPlatform(Platform):
             logger.warning("[音箱] TTS 失败：%s", exc)
             return ""
 
+        t_read = time.time()
         try:
             data = await asyncio.to_thread(Path(path).read_bytes)
             try:
@@ -1227,9 +1229,12 @@ class AmberSpeakerPlatform(Platform):
             logger.warning("[音箱] %s", self._last_error)
             return ""
         logger.info(
-            "[音箱] 合成 %.1fKB / %d 字：%s",
+            "[音箱] 合成 %.1fKB / %d 字（provider %.2fs / 读盘 %.2fs / 总计 %.2fs）：%s",
             len(data) / 1024.0,
             len(line),
+            t_read - t_tts,
+            time.time() - t_read,
+            time.time() - t_tts,
             line[:30],
         )
         return "%s/audio/%s.wav" % (self.audio_base, name)
