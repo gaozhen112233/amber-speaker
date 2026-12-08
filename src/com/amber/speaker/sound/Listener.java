@@ -60,9 +60,13 @@ public final class Listener {
      *
      * <p>代价是首次应答慢 0.3~0.4 秒（要等你真说完）。唤醒那一声是设备本地预录，不受影响。
      */
-    private static final int QUIET_END_MS = 1000;          // 说不到 2 秒：1.0 秒
-    private static final int QUIET_END_MID_MS = 1400;      // 说了 2 秒以上：1.4 秒
-    private static final int QUIET_END_LONG_MS = 1900;     // 说了 5 秒以上：1.9 秒
+    /** 单句硬上限：有声超过这么久，只要静 0.6 秒就收（防止环境声把一句拖到几十秒）。 */
+    private static final int HARD_CAP_MS = 8000;
+    private static final int HARD_CAP_QUIET_MS = 600;
+
+    private static final int QUIET_END_MS = 900;           // 说不到 2 秒：0.9 秒
+    private static final int QUIET_END_MID_MS = 1250;      // 说了 2 秒以上：1.25 秒
+    private static final int QUIET_END_LONG_MS = 1700;     // 说了 5 秒以上：1.7 秒
 
     /**
      * 这一句需要多长的静音才算说完。
@@ -372,6 +376,20 @@ public final class Listener {
                 // 条件：累计有声够长，并且已经连续静了「这一句该等的静音」（一句话说完了）
                 if (voiceFrames * 20 >= needMs
                         && quietRun * 20 >= quietNeedMs(voiceFrames * 20)) {
+                    break;
+                }
+                // 硬上限：一句话最多认 8 秒。超过之后只要静了 0.6 秒就收。
+                // 2026-12-08 的坑：电视/回声让 quietRun 永远清零，一句被拖到 20~85 秒，
+                // 这期间既不调模型也不回应，听感就是「她半天不动」。
+                if (voiceFrames * 20 >= HARD_CAP_MS && quietRun * 20 >= HARD_CAP_QUIET_MS) {
+                    Log.i("Listener", "到达单句上限（" + voiceFrames * 20 + "ms），强制收尾");
+                    break;
+                }
+                // 硬上限：一句话最多认 8 秒。超过之后只要静了 0.6 秒就收。
+                // 2026-12-08 的坑：电视/回声让 quietRun 永远清零，一句被拖到 20~85 秒，
+                // 这期间既不调模型也不回应，听感就是「她半天不动」。
+                if (voiceFrames * 20 >= HARD_CAP_MS && quietRun * 20 >= HARD_CAP_QUIET_MS) {
+                    Log.i("Listener", "到达单句上限（" + voiceFrames * 20 + "ms），强制收尾");
                     break;
                 }
             }
