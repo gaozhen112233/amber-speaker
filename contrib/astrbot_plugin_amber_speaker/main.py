@@ -805,6 +805,10 @@ class AmberSpeakerPlatform(Platform):
         self.disable_global_tts = bool(self.config.get("disable_global_tts", True))
         try:
             self.tts_timeout = float(self.config.get("tts_timeout") or 8.0)
+            # 回声过滤用：最近她说过的话（文本 + 时刻）。她开口时麦克风本该关着，
+            # 但播放前后有个几百毫秒的缝，她那句「陪陪小鱼嘛」会被自己录进去、
+            # 识别成「小鱼」，于是她把自己叫醒、再答一遍——2026-12-09 实测。
+            self._said_recent = []
         except (TypeError, ValueError):
             self.tts_timeout = 8.0
         try:
@@ -1228,6 +1232,12 @@ class AmberSpeakerPlatform(Platform):
             self._last_error = "audio_base 推断失败，设备下载不到音频"
             logger.warning("[音箱] %s", self._last_error)
             return ""
+        try:
+            self._said_recent.append((line, time.time()))
+            if len(self._said_recent) > 8:
+                del self._said_recent[:-8]
+        except Exception:
+            pass
         logger.info(
             "[音箱] 合成 %.1fKB / %d 字（provider %.2fs / 读盘 %.2fs / 总计 %.2fs）：%s",
             len(data) / 1024.0,
@@ -1625,6 +1635,13 @@ class AmberSpeakerPlatform(Platform):
             logger.info("[音箱] 这段只有标点，忽略：%r", text[:20])
             return
 
+        # 回声过滤：她那句「陪陪小鱼嘛」被自己录进去，识别成「小鱼」，
+        # 她会把自己唤醒再答一遍。判据是「短、且和最近 10 秒内说过的话高度重合」，
+        # 正常对话（「小鱼，现在几点」）不会命中。
+        if self._looks_like_own_voice(text):
+            logger.info("[音箱] 像是她自己的回声，忽略：%s", text[:30])
+            return
+
         # 同音字也算：识别器会把「大肥鱼」写成「大菲鱼」，字面匹配会静默失效
         hit = find_wake(text, self.wake_words)
         if hit is None:
@@ -1793,6 +1810,30 @@ class AmberSpeakerPlatform(Platform):
             await self._deliver(line, sid, wav, True)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[音箱] 提示语下发失败（不影响注册）：%s", exc)
+
+    def _looks_like_own_voice(self, text: str) -> bool:
+        """这句话是不是她刚说过的（回声）？
+
+        判据三道一起满足才算：短（≤12 字）、时间近（10 秒内）、文本重合。
+        门槛保守一点，宁可漏判一次回声（她多答一句），也别把主人的正常短路当成回声。
+        """
+        try:
+            now = time.time()
+            recent = [(t, ts) for t, ts in self._said_recent if now - ts <= 10]
+            self._said_recent = recent
+            if len(text) > 12:
+                return False
+            for said, _ts in recent:
+                if not said:
+                    continue
+                if text in said or said in text:
+                    return True
+                import difflib
+                if difflib.SequenceMatcher(None, said, text).ratio() >= 0.5:
+                    return True
+        except Exception:
+            return False
+        return False
 
     async def _enroll_feed(self) -> None:
         """把当前这段当作注册样本收下，收满三句就注册。"""
@@ -2006,11 +2047,18 @@ class AmberSpeakerPlatform(Platform):
         guest = False
         try:
             nm, sc, ts = self._speaker_now
+            # 只有「明确认出另一个注册过的人」才算客人。
+            # 2026-12-09 的坑：原来写的是 nm != "主人"，于是「未知」也被当成客人——
+            # 主人一句话只拿到 0.51~0.61（阈值 0.62）就整句被丢进 guest，
+            # 而 guest 不在白名单，事件直接被拦掉，表现就是「她不理我，还慢 35 秒」。
+            # 宁可把陌生人当主人（记忆里多几句话），也不能把主人挡在门外。
+            known = set(self.speaker.names()) if self.speaker is not None else set()
             guest = bool(
-                self.speaker is not None
-                and self.speaker.names()
+                known
                 and time.time() - ts < 30
-                and nm != "主人"
+                and nm
+                and nm not in ("主人", "未知", "unknown", "")
+                and nm in known
             )
         except Exception:
             guest = False

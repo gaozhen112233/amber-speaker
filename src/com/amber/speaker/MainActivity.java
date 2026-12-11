@@ -419,6 +419,11 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
                         // 本地应声马上要开始播了（走近/在场/定时/按键都走这里）。
                         // 让 /listen 在这几百毫秒内看到忙，别抢在开口前开麦。
                         lastSpeechCommandAt = SystemClock.elapsedRealtime();
+                        // 内部触发的应声/搭话/播报也要闭麦：这条路径不经过 HTTP /wake，
+                        // 不在这里掐，麦克风就会把她的预录音频录回去（自己唤醒自己）。
+                        if (server != null) {
+                            server.abortListen();
+                        }
                         if (skit != null) {
                             skit.stop();
                         }

@@ -168,6 +168,19 @@ public final class SayServer {
      * 省掉「一边报错一边硬撑」的那几秒。
      */
     private final AtomicBoolean listenAbort = new AtomicBoolean(false);
+
+    /**
+     * 从设备内部（PIR 走近、在场搭话、定时播报）要开口时调用：立刻掐掉正在跑的 /listen。
+     *
+     * <p>2026-12-11 的坑：这三条路径走的是内部 {@code wake.onWake}，不经过 HTTP /wake，
+     * 所以 handleWake 里那句 listenAbort 根本不会执行。麦克风一直开着，她自己的
+     * 预录音频（「陪陪小鱼嘛」）被录进去，识别成「小鱼」，把自己唤醒再答一遍。
+     */
+    public void abortListen() {
+        listenAbort.set(true);
+    }
+
+    
     private ServerSocket server;
     private Thread acceptThread;
     private ExecutorService workers;
