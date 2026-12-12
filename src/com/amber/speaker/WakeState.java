@@ -263,6 +263,8 @@ public final class WakeState {
         return pool[SCHEDULE_RANDOM.nextInt(pool.length)];
     }
 
+    private int lastLoggedMinute = -1;
+
     private void tickSchedule(long nowMs) {
         if (minuteOfDay == null || !Settings.scheduleEnabled()) {
             return;
@@ -271,6 +273,13 @@ public final class WakeState {
         if (m < 0) {
             return;  // 墙钟未知：定时播报整个停掉，否则会在错误的时刻开口
         }
+        // 诊断：每分钟打一行，看清 m 与阈值的真实取值（排查「到点不播」时不用猜）。
+        if (m != lastLoggedMinute) {
+            lastLoggedMinute = m;
+            log("定时检查：m=" + m + " 早=" + Settings.scheduleMorningMin()
+                    + " 夜=" + Settings.scheduleNightMin() + " 相位=" + phaseName());
+        }
+        // 诊断：每分钟打一行，看清 m 与阈值的真实取值（排查「到点不播」时不用猜）。
         String line = null;
         if (m == Settings.scheduleMorningMin()) {
             line = pick(MORNING_LINES);
@@ -280,11 +289,17 @@ public final class WakeState {
         if (line == null || lastScheduleMinute == m) {
             return;  // 没到点，或这个时刻已经播过了
         }
-        lastScheduleMinute = m;
-        if (phase == PHASE_IDLE) {
+        // 2026-12-12 修复两处：
+        // ① 插件空闲时一直在轮询 /listen，相位长期是 LISTENING，只认 IDLE 就永远撞不上
+        //    （实测 23:59 与 00:03 两次都被跳过，只有字幕没声音就是这么来的）。
+        //    空闲监听是可以打断的：开口前会 abortListen，摘麦再播。
+        // ② 原来先写 lastScheduleMinute 再判断能否播，一旦撞上忙相位，这一分钟就作废、
+        //    整分钟不再重试。改成「只在真的播了才标记」，忙的时候等下一次心跳再试。
+        if (phase == PHASE_IDLE || phase == PHASE_LISTENING) {
+            lastScheduleMinute = m;
             doWake(line, SOURCE_SCHEDULE, nowMs);
         } else {
-            log("定时播报跳过：当前相位 " + phaseName() + "（非 idle）");
+            log("定时播报暂缓：当前相位 " + phaseName() + "，下一次心跳再试");
         }
     }
 
