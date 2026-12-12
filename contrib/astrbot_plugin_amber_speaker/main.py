@@ -1617,11 +1617,11 @@ class AmberSpeakerPlatform(Platform):
                 m = re.search(r"(?:声音|声纹).{0,4}(?:叫|是)\s*([^\s，。,.!?！？]{1,8})", text)
                 if m:
                     name = m.group(1)
-                self._enroll = {"name": name, "buf": []}
+                self._enroll = {"name": name, "buf": [], "at": time.time()}
                 logger.info("[音箱] 开始录制声纹，登记名=%s", name)
                 # 提示语里必须讲清「等我说完再开口」：她说的时候麦克风是关着的，
                 # 用户习惯性接话，那 1~2 秒会被整段丢掉（真机 18:52 就是这么失败的）。
-                await self._prompt("好。等我说完，你再说三句话。")
+                await self._prompt("好。等我说完，你再说三句话。不想录就说取消。")
                 return
 
         if not text:
@@ -1844,12 +1844,27 @@ class AmberSpeakerPlatform(Platform):
         # 时被她的应声占麦，只剩 580ms 残音、识别成「。」，这种样本会把向量算坏。
         voice_ms = int(self._last_res.get("voice_ms") or 0) if self._last_res else 0
         text = (self._last_text or "").strip()
+
+        # 取消与超时：原来只有「收满 4 句」一个出口，用户不想录就永远卡在这儿，
+        # 之后每一段话都被当样本吃掉（她不回应，像死机）。2026-12-13 补两个出口。
+        if re.search(r"(取消|算了|不录了|别录了|退出|不用了)", text):
+            self._enroll = None
+            logger.info("[音箱] 声纹录入：用户取消")
+            await self._prompt("好，不录了。")
+            return
+        started = float(st.get("at") or 0)
+        if started > 0 and time.time() - started > 120:
+            self._enroll = None
+            logger.info("[音箱] 声纹录入：超时自动取消")
+            await self._prompt("录太久了，先不录了，下次再记。")
+            return
+
         if voice_ms < 1200 or not has_content(text, 2):
             await self._prompt("没听清，再说一遍。")
             logger.info("[音箱] 声纹样本不合格：voice=%dms text=%r", voice_ms, text[:12])
             return
         st["buf"].append(self._last_clip)
-        got, need = len(st["buf"]), 4
+        got, need = len(st["buf"]), 3   # 提示语一直是「三句话」，原来写成 4，用户永远等不到头
         if got < need:
             await self._prompt("第 %d 句，继续。" % (got + 1))
             return

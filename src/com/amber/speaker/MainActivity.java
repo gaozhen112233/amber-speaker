@@ -343,8 +343,11 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         // 于是唤醒应答自动回落到 TTS —— 慢一两秒，但不会静默失败。
         try {
             final String[] voices = getAssets().list("voice");
-            WakeReply.setAvailableFiles(voices == null
-                    ? java.util.Collections.<String>emptyList() : java.util.Arrays.asList(voices));
+            java.util.List<String> list = voices == null
+                    ? java.util.Collections.<String>emptyList() : java.util.Arrays.asList(voices);
+            WakeReply.setAvailableFiles(list);
+            // 诊断：预录库到底认到几个文件（0 个 = 所有应答都会回落 TTS，设备端没 TTS 就会静默）
+            Log.i(TAG, "预录库：" + list.size() + " 个文件" + (list.isEmpty() ? "（空！应答会没声音）" : ""));
         } catch (IOException e) {
             Log.w(TAG, "列 assets/voice 失败：" + e.getMessage());
             WakeReply.setAvailableFiles(java.util.Collections.<String>emptyList());
@@ -442,6 +445,9 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
                         // 唤醒应答不走 /say 的命中替换，这里直接问预录库要地址，
                         // 命中就给 asset:// 地址，让 Voice 读 APK 内置音频而不是等网络。
                         String replyAudio = WakeReply.match(opening);
+                        // 诊断：这句到底有没有配上本地预录（无 = 设备端没有 TTS，只能出字幕）
+                        Log.i(TAG, "应声台词「" + opening + "」音频="
+                                + (replyAudio == null ? "无（只出字幕）" : replyAudio));
                         inbox.offer(one, replyAudio, 0, true, nowMs);
                         received++;
                         if (!frameScheduled) {
