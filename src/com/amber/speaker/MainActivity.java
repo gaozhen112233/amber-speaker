@@ -240,6 +240,20 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
                 lastProbeAt = android.os.SystemClock.elapsedRealtime();
                 presenceWatch.probe();
             }
+            // 定时检查不能只挂在 doFrame 上：熄屏后不渲染，doFrame 停，
+            // tickSchedule 就完全不再运行 —— 2026-12-13 23:59 的夜间播报就是这样漏掉的
+            // （项目笔记里「定时走心跳、不能挂 doFrame」说的就是这件事）。
+            // 心跳 20 秒一次，熄屏也照跑；tick 内部对相位超时/搭话都有时间判断，重复调用安全。
+            if (wake != null) {
+                wake.tick(SystemClock.elapsedRealtime());
+            }
+            // 定时检查不能只挂在 doFrame 上：熄屏后不渲染，doFrame 停，
+            // tickSchedule 就完全不再运行 —— 2026-12-13 23:59 的夜间播报就是这样漏掉的
+            // （项目笔记里「定时走心跳、不能挂 doFrame」说的就是这件事）。
+            // 心跳 20 秒一次，熄屏也照跑；tick 内部对相位超时/搭话都有时间判断，重复调用安全。
+            if (wake != null) {
+                wake.tick(SystemClock.elapsedRealtime());
+            }
             // 待机小剧场：随机间隔到了、且闸门允许（idle/有人/白天）就演一段
             if (skit != null) {
                 skit.maybeStart();
