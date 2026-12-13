@@ -40,7 +40,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 TARGET = os.path.join(PROJECT, 'jni', 'local', 'CubismRenderer_OpenGLES2.cpp')
-SDK_SRC = 'E:/toolchain/sdk/Framework/src/Rendering/OpenGL/CubismRenderer_OpenGLES2.cpp'
+# SDK 根目录可覆盖：别人的路径不是 E:/toolchain/sdk。
+# 优先级：环境变量 AMBER_CUBISM_SDK > 下面这个默认值。
+SDK_ROOT = os.environ.get('AMBER_CUBISM_SDK') or 'E:/toolchain/sdk'
+SDK_SRC = os.path.join(SDK_ROOT, 'Framework', 'src', 'Rendering', 'OpenGL',
+                       'CubismRenderer_OpenGLES2.cpp')
 
 MARK = '[amber]'
 

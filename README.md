@@ -95,9 +95,27 @@ flowchart LR
 
 前提：一台已 root（Magisk）的狗尾草琥珀音箱、一台装了 JDK 17 + Android SDK 的电脑、一台跑 AstrBot 的主机。
 
+**第一次编译前先跑一次自检**（缺的东西它要么自动补，要么明确告诉你缺哪个）：
+
+```bash
+python tools/setup_first_build.py --sdk <Cubism SDK 根目录>
+# 或先 export AMBER_CUBISM_SDK=<Cubism SDK 根目录>
+python tools/setup_first_build.py
+```
+
+它会检查并自动生成三样不入库的东西：
+
+| 缺什么 | 为什么不在仓库里 | 脚本怎么处理 |
+|---|---|---|
+| `jni/local/libLive2DCubismCore_armv7_vfp.orig.a` | Live2D 专有静态库，不能分发 | 从你的 SDK 里拷；没有就告诉你官网下载地址 |
+| `jni/local/CubismShader_OpenGLES2.cpp` | 由 SDK 源 + `patch_shader.py` 生成（把 474 个着色器组合的穷举编译改成按需编译） | 自动复制 + 打补丁 |
+| `jni/local/CubismRenderer_OpenGLES2.cpp` | 由 `patch_renderer.py` 生成（去掉每部件的 `glGetIntegerv` + 加诊断计数） | 自动生成 |
+
+> 着色器本身**不需要你编译**：`assets/model/shaders/*.frag` 是 GLSL 源码，运行时由 GPU 驱动编译。所以 `libambergl.so` 里找不到 GLSL 是正常的——别拿这个判断“画不出模型”。
+
 ```bash
 # 1. 编译（会自动探测 SDK / JDK，也可以用 ANDROID_HOME / JAVA_HOME 指定）
-python jni/build.py      # 先编 native（需要自行下载 Live2D Cubism Core，见下）
+python jni/build.py      # 先编 native（上面三样齐了才编得过）
 python build.py          # 再出 APK
 
 # 2. 装到音箱（USB 或无线 adb 都行）
