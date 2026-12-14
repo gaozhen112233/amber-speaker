@@ -129,6 +129,16 @@ def main():
                 shutil.copytree(src, dst)
             else:
                 shutil.copy2(src, dst)
+        # 空壳包也必须带着色器：着色器只从 APK assets 读（jni.cpp 里写死 model/shaders/），
+        # 模型则可以放 /sdcard/amber/model/ 由原生层读绝对路径。
+        # 2026-12-14：原来连 model/shaders 一起跳过，于是空壳包必然全黑——绘制照跑、日志正常、屏幕黑。
+        shader_src = os.path.join(PROJ, "assets", "model", "shaders")
+        if os.path.isdir(shader_src):
+            shutil.copytree(shader_src, os.path.join(assets_dir, "model", "shaders"))
+            n = len(os.listdir(shader_src))
+            print("    空壳包带着色器 %d 个（模型需放到 /sdcard/amber/model/）" % n, flush=True)
+        else:
+            print("    !! 警告：assets/model/shaders 不存在，这个包会全黑", flush=True)
         print("    空壳包 assets：%s" % ", ".join(sorted(os.listdir(assets_dir))), flush=True)
 
     print("\n[1/6] aapt2 link", flush=True)

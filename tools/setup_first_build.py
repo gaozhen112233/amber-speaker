@@ -156,21 +156,38 @@ def main():
             say("✗", "缺 SDK 源：%s" % src)
             bad.append("renderer")
 
-    # ---- 5. 模型资源 ----
-    print("[5/5] 模型资源（assets/model/）")
+    # ---- 5. 着色器 + 模型（分开判：缺着色器是全黑，缺模型是只有灯光）----
+    print("[5/5] 着色器与模型")
     model_dir = os.path.join(PROJ, "assets", "model")
+    shader_dir = os.path.join(model_dir, "shaders")
+    shader_n = len(os.listdir(shader_dir)) if os.path.isdir(shader_dir) else 0
+    if shader_n >= 20:
+        say("✓", "着色器 %d 个（包内会带上）" % shader_n)
+        ok.append("shader_assets")
+    else:
+        say("✗", "着色器只有 %d 个（应 ≥20）—— 构建出的包会**全黑**，只有字幕" % shader_n)
+        say(" ", "着色器随仓库提供，缺了说明 clone 不完整或又被 .gitignore 忽略")
+        bad.append("shader_assets")
+
     if os.path.isdir(model_dir):
-        n = sum(len(files) for _r, _d, files in os.walk(model_dir))
-        frag = sum(1 for _r, _d, files in os.walk(model_dir) for f in files if f.endswith(".frag"))
-        if n >= 50:
-            say("✓", "%d 个文件（其中 %d 个着色器源码）" % (n, frag))
+        moc3 = 0
+        tex = 0
+        for _r, _d, files in os.walk(model_dir):
+            for f in files:
+                if f.endswith(".moc3"):
+                    moc3 += 1
+                elif f.endswith(".png"):
+                    tex += 1
+        if moc3 and tex:
+            say("✓", "模型 %d 个 .moc3 / %d 张贴图" % (moc3, tex))
             ok.append("model")
         else:
-            say("!", "只有 %d 个文件——像是空壳包，画不出模型" % n)
-            bad.append("model")
+            say("!", "没有模型（0 个 .moc3 / 0 张贴图）—— 场景能跑，但只有灯光没有她")
+            say(" ", "模型有版权、不入库，放进 assets/model/ 再构建，或放 /sdcard/amber/model/ 后用空壳包")
+            todo.append("model")
     else:
-        say("✗", "缺 assets/model（模型与贴图不进仓库，需要自备）")
-        bad.append("model")
+        say("!", "缺 assets/model —— 同上，只有灯光没有她")
+        todo.append("model")
 
     # ---- 结论 ----
     print()
