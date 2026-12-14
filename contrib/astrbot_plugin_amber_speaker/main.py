@@ -2338,6 +2338,82 @@ class AmberSpeakerPlugin(Star):
         # 带上主人那句原话，识物时才能对准他问的东西（「我手里拿的是什么」）。
         return await inst.snapshot_and_describe(event.message_str or "")
 
+    async def _selftest_report(self, inst) -> str:
+        """把「设备侧自检」和「插件侧检查」合成一张单子。
+
+        <p>为什么要在插件侧补一半：设备只知道自己的身体（着色器、模型、传感器、心跳），
+        它不知道唤醒词配成了什么、台词库缺不缺音频、声纹有没有注册、音频地址是不是
+        填了 localhost——而这些恰好是新部署最容易漏的地方。
+        """
+        rows = []
+        bad = []
+
+        dev = await inst._get_device("/selftest")
+        if not dev:
+            return "❌ 连不上设备：%s\n先查 device_url 与网络（云端部署见 docs/DEPLOY.md 第 14 节）" % (
+                inst._last_error or "无响应"
+            )
+        for c in dev.get("checks") or []:
+            ok = bool(c.get("ok"))
+            rows.append((str(c.get("name") or "?"), ok, str(c.get("detail") or "")))
+            if not ok:
+                bad.append(str(c.get("name") or "?"))
+
+        # 预录台词库：缺音频的句子会回落到 TTS，而设备端没有 TTS 引擎 → 那句就没声音
+        lines = await inst._get_device("/lines")
+        if lines:
+            items = lines.get("lines") or []
+            missing = [str(x.get("text") or "") for x in items if not x.get("exist")]
+            if missing:
+                rows.append(("预录台词", False, "%d 条，其中 %d 条缺音频（会回落 TTS；设备端没有 TTS = 静音）"
+                             % (len(items), len(missing))))
+                bad.append("预录台词")
+            else:
+                rows.append(("预录台词", True, "%d 条，音频齐全" % len(items)))
+        else:
+            rows.append(("预录台词", False, "读不到 /lines"))
+            bad.append("预录台词")
+
+        # 唤醒词：没改过默认值时给一句提醒（不算失败）
+        default_words = "大肥鱼,小鱼,肥鱼,大肥,大黑鱼"
+        cur = str(self.config.get("wake_words") or default_words).replace(" ", "")
+        if cur == default_words:
+            rows.append(("唤醒词", True, "、".join(self.wake_words) + "（还是默认的「大肥鱼」，要换角色名去面板改）"))
+        else:
+            rows.append(("唤醒词", True, "、".join(self.wake_words) or "（没配置）"))
+
+        # 声纹：没注册时客人隔离不生效，谁的声纹都判"未知"
+        names = self.speaker.names() if self.speaker is not None else []
+        if names:
+            rows.append(("声纹", True, "已注册：" + "、".join(names)))
+        else:
+            rows.append(("声纹", False, "未注册——分不出谁在说话，客人隔离不生效"))
+            bad.append("声纹")
+
+        # 本地识别：只是提示，不算失败（云端 STT 仍能用，就是慢）
+        rows.append(("本地识别", True,
+                     "可用" if self._local_asr is not None else "未加载，会走云端 STT（1.6~9.7 秒，明显变慢）"))
+
+        # 音频根地址：填错就是"只有字幕没声音"
+        if inst.audio_base:
+            rows.append(("音频根地址", True, inst.audio_base))
+        else:
+            rows.append(("音频根地址", False, "推断失败：设备下载不到语音，只会出字幕"))
+            bad.append("音频根地址")
+
+        okc = sum(1 for _n, o, _d in rows if o)
+        out = ["🔍 音箱自检：%d/%d 通过" % (okc, len(rows))]
+        for name, ok, detail in rows:
+            out.append(("✅ " if ok else "❌ ") + name + "：" + detail)
+        if bad:
+            out.append("")
+            out.append("需要处理：" + "、".join(bad))
+        else:
+            out.append("")
+            out.append("全部通过。")
+        return "\n".join(out)
+
+
     @filter.command("音箱")
     async def speaker_cmd(self, event: AstrMessageEvent):
         """查音箱状态，或者让它说一句：/音箱 说 你好"""
@@ -2345,6 +2421,10 @@ class AmberSpeakerPlugin(Star):
         inst = self._platform()
         if inst is None:
             yield event.plain_result("❌ 音箱平台没起来，去面板里看一下「琥珀音箱」有没有启用")
+            return
+
+        if len(args) >= 2 and args[1] in ("自检", "selftest", "体检"):
+            yield event.plain_result(await self._selftest_report(inst))
             return
 
         if len(args) >= 3 and args[1] == "说":
