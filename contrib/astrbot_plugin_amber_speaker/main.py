@@ -2374,25 +2374,27 @@ class AmberSpeakerPlugin(Star):
             rows.append(("预录台词", False, "读不到 /lines"))
             bad.append("预录台词")
 
-        # 唤醒词：没改过默认值时给一句提醒（不算失败）
-        default_words = "大肥鱼,小鱼,肥鱼,大肥,大黑鱼"
-        cur = str(self.config.get("wake_words") or default_words).replace(" ", "")
-        if cur == default_words:
-            rows.append(("唤醒词", True, "、".join(self.wake_words) + "（还是默认的「大肥鱼」，要换角色名去面板改）"))
+        # 注意：配置、speaker、ASR 都挂在**平台实例**上（inst），不在指令所在的这个类上。
+        # 2026-12-14 这里踩过一次：写了 self.config.get(...)，指令里 self.config 是 None，
+        # 直接 AttributeError: 'NoneType' object has no attribute 'get'。
+        words = [str(w) for w in (getattr(inst, "wake_words", None) or [])]
+        default_words = ["大肥鱼", "小鱼", "肥鱼", "大肥", "大黑鱼"]
+        if words == default_words:
+            rows.append(("唤醒词", True, "、".join(words) + "（还是默认的「大肥鱼」，要换角色名去面板改）"))
         else:
-            rows.append(("唤醒词", True, "、".join(self.wake_words) or "（没配置）"))
+            rows.append(("唤醒词", True, "、".join(words) or "（没配置）"))
 
-        # 声纹：没注册时客人隔离不生效，谁的声纹都判"未知"
-        names = self.speaker.names() if self.speaker is not None else []
+        sp = getattr(inst, "speaker", None)
+        names = sp.names() if sp is not None else []
         if names:
             rows.append(("声纹", True, "已注册：" + "、".join(names)))
         else:
             rows.append(("声纹", False, "未注册——分不出谁在说话，客人隔离不生效"))
             bad.append("声纹")
 
-        # 本地识别：只是提示，不算失败（云端 STT 仍能用，就是慢）
+        asr = getattr(inst, "_local_asr", None)
         rows.append(("本地识别", True,
-                     "可用" if self._local_asr is not None else "未加载，会走云端 STT（1.6~9.7 秒，明显变慢）"))
+                     "可用" if asr is not None else "未加载，会走云端 STT（1.6~9.7 秒，明显变慢）"))
 
         # 音频根地址：填错就是"只有字幕没声音"
         if inst.audio_base:
