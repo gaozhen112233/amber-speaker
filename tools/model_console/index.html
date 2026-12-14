@@ -526,6 +526,20 @@
           但环境声更容易被当成说话；调大 = 抗噪好，说话轻就会被丢。
           改完立即生效，写进设备。
         </div>
+        <div class="srow" style="margin-top:14px">
+          <span class="sname">收尾静音</span>
+          <input type="range" id="quietSlider" min="800" max="3000" step="50" value="1400">
+          <span class="sval" id="quietVal">1400ms</span>
+        </div>
+        <div class="chips">
+          <button class="chip" data-quiet="1000">快 1000</button>
+          <button class="chip" data-quiet="1400">默认 1400</button>
+          <button class="chip" data-quiet="1800">等我说完 1800</button>
+        </div>
+        <div class="note plain">
+          一句话说完后要静多久才算真说完。调大 = 句中换气、想词不会被切断（「可是我在想呢…
+          停一下…是不是25键」不会劈成两句），代价是每轮回应多等这么久；调小 = 反应快，但容易被切断。
+        </div>
       </div>
     </div>
 
@@ -1303,6 +1317,10 @@ function adoptSettings(s, force) {
     $('#vadSlider').value = s.vad_threshold;
     $('#vadVal').textContent = s.vad_threshold;
   }
+  if (s.quiet_end != null) {
+    $('#quietSlider').value = s.quiet_end;
+    $('#quietVal').textContent = s.quiet_end + 'ms';
+  }
   settingsInit = true;
 }
 
@@ -1353,6 +1371,16 @@ function bindSettings() {
   const vad = $('#vadSlider');
   vad.addEventListener('input', () => { $('#vadVal').textContent = vad.value; });
   vad.addEventListener('change', () => pushSetting('vad_threshold', vad.value));
+  const quiet = $('#quietSlider');
+  quiet.addEventListener('input', () => { $('#quietVal').textContent = quiet.value + 'ms'; });
+  quiet.addEventListener('change', () => pushSetting('quiet_end', quiet.value));
+  document.querySelectorAll('[data-quiet]').forEach(b => {
+    b.addEventListener('click', () => {
+      quiet.value = b.dataset.quiet;
+      $('#quietVal').textContent = b.dataset.quiet + 'ms';
+      pushSetting('quiet_end', b.dataset.quiet);
+    });
+  });
   document.querySelectorAll('[data-vad]').forEach(b => {
     b.addEventListener('click', () => {
       vad.value = b.dataset.vad;

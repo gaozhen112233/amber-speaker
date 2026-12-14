@@ -58,6 +58,29 @@ public final class Settings {
      */
     private static volatile int vadThreshold = 180;
 
+    /**
+     * 收尾静音：一句话说完后要静多久才算真的说完（毫秒）。
+     *
+     * <p>调大：句中换气、想词不会被切断；代价是每轮回应都多等这么久。
+     * 调小：反应快；但「可是我在想呢…（停一下）…是不是25键更实用」会被劈成两句，
+     * 后半句没带唤醒词就直接丢了。
+     *
+     * <p>2026-12-14 从写死的 900/1250/1700 改成「基准值 + 档位偏移」，
+     * 基准由 /settings 的 quiet_end 控制（默认 1400，可 800~3000）。
+     */
+
+    /**
+     * 收尾静音：一句话说完后要静多久才算真的说完（毫秒）。
+     *
+     * <p>调大：句中换气、想词不会被切断；代价是每轮回应都多等这么久。
+     * 调小：反应快；但「可是我在想呢…（停一下）…是不是25键更实用」会被劈成两句，
+     * 后半句没带唤醒词就直接丢了。
+     *
+     * <p>2026-12-14 从写死的 900/1250/1700 改成「基准值 + 档位偏移」，
+     * 基准由 /settings 的 quiet_end 控制（默认 1400，可 800~3000）。
+     */
+    private static volatile int quietEndMs = 1400;
+
     /** 视线追踪：说话/听的时候眼睛跟着镜头里的人。 */
     private static volatile boolean gazeOn = true;
 
@@ -141,6 +164,13 @@ public final class Settings {
         return vadThreshold;
     }
 
+    /** 收尾静音基准值（毫秒）。见字段注释。 */
+
+    /** 收尾静音基准值（毫秒）。见字段注释。 */
+    public static int quietEndMs() {
+        return quietEndMs;
+    }
+
     // ---------------------------------------------------------------- 视觉
 
     public static boolean gazeEnabled() {
@@ -203,6 +233,9 @@ public final class Settings {
                 listenSec = clampInt(v, 3, 120);
             } else if ("vad_threshold".equals(k)) {
                 vadThreshold = clampInt(v, 80, 800);
+            } else if ("quiet_end".equals(k)) {
+            } else if ("quiet_end".equals(k)) {
+                quietEndMs = clampInt(v, 800, 3000);
             } else if ("gaze_on".equals(k)) {
                 gazeOn = bool(v);
             } else if ("snap_cool".equals(k)) {
@@ -263,6 +296,8 @@ public final class Settings {
                 + ",\"presence_hour_end\":" + presenceHourEnd
                 + ",\"listen_sec\":" + listenSec
                 + ",\"vad_threshold\":" + vadThreshold
+                + ",\"quiet_end\":" + quietEndMs
+                + ",\"quiet_end\":" + quietEndMs
                 + ",\"gaze_on\":" + gazeOn
                 + ",\"snap_cool\":" + snapCoolSec
                 + ",\"snap_day\":" + snapDayLimit + "}";

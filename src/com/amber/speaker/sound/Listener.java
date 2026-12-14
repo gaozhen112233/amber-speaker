@@ -81,13 +81,16 @@ public final class Listener {
      * <p>阈值跟着「已经说了多久」走：说得越久，越可能还在继续说，越应该肯等。
      */
     private static int quietNeedMs(int voiceMs) {
+        // 基准值来自 /settings 的 quiet_end（默认 1400），档位只做小偏移：
+        // 说得越久越可能还在继续说，就更肯多等一点。
+        int base = com.amber.speaker.Settings.quietEndMs();
         if (voiceMs >= 5000) {
-            return QUIET_END_LONG_MS;
+            return base + 300;
         }
         if (voiceMs >= 2000) {
-            return QUIET_END_MID_MS;
+            return base + 150;
         }
-        return QUIET_END_MS;
+        return base;
     }
 
     private Listener() {
