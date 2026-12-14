@@ -350,6 +350,18 @@ adb shell su -c 'settings put system accelerometer_rotation 0'
 
 ## 8. 首启验收
 
+**先跑一次自检**，比逐字段看 `/state` 快得多：
+
+```bash
+curl http://<音箱IP>:8788/selftest
+# 期望 passed == total（10/10）；哪项 false 就看 detail，它直接告诉你缺什么
+```
+
+说明见 [API.md#get-selftest](API.md#get-selftest)。接了 AstrBot 之后再跑 `/音箱 自检`，
+会多出 5 项只有插件知道的检查（台词库、唤醒词、声纹、本地 ASR、音频根地址）。
+
+下面再逐字段看状态：
+
 ```bash
 curl http://<音箱IP>:8788/state
 ```
