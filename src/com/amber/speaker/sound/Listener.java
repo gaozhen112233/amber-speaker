@@ -64,7 +64,10 @@ public final class Listener {
     private static final int HARD_CAP_MS = 8000;
     private static final int HARD_CAP_QUIET_MS = 600;
 
-    private static final int QUIET_END_MS = 900;           // 说不到 2 秒：0.9 秒
+    // 2026-12-14 从 900 提到 1100：实测「可是我在想呢…（停顿约 1 秒）…是不是25键更实用呢」
+    // 被切成了两句，后半句单独送去识别时只得到「。」。
+    // 代价是每次回应慢 0.2 秒，换来句中换气不再断句。
+    private static final int QUIET_END_MS = 1100;          // 说不到 2 秒：1.1 秒
     private static final int QUIET_END_MID_MS = 1250;      // 说了 2 秒以上：1.25 秒
     private static final int QUIET_END_LONG_MS = 1700;     // 说了 5 秒以上：1.7 秒
 

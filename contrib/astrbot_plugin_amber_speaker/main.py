@@ -1638,6 +1638,7 @@ class AmberSpeakerPlatform(Platform):
 
         if not text:
             logger.info("[音箱] 听到了声音，但没识别出字（%s 毫秒有声）", res.get("voice_ms"))
+            self._save_fail_clip()
             return
         if not has_content(text):
             # 只有标点 / 空白：不是人说的话，别把它当成「用户内容」送进大模型。
@@ -1645,6 +1646,7 @@ class AmberSpeakerPlatform(Platform):
             # 「怎么又不吭声了……」——用户看到的是「她自问自答」。
             # 注意：不要清 `_awaiting_wake`，接话窗口还应该继续有效。
             logger.info("[音箱] 这段只有标点，忽略：%r", text[:20])
+            self._save_fail_clip()
             return
 
         # 回声过滤：她那句「陪陪小鱼嘛」被自己录进去，识别成「小鱼」，
@@ -1934,6 +1936,31 @@ class AmberSpeakerPlatform(Platform):
             logger.warning("[音箱] 识别失败（%s）：%s", clip_url, exc)
             return ""
         return self._strip_sensevoice_tags(text)
+
+    def _save_fail_clip(self) -> None:
+        """识别失败时留样：把这一段的 WAV 另存，最多 20 个。
+
+        <p>为什么需要：日志只能告诉你「这段只识别出标点」，但分不清是
+        <b>没录到人声</b>、<b>录到了但被混响糊了</b>、还是<b>句中停顿把它切成了两半</b>。
+        留一段音频下来，直接听就清楚了——不用再靠猜。
+        """
+        try:
+            if not self._last_clip:
+                return
+            d = self.clip_dir / "fails"
+            d.mkdir(parents=True, exist_ok=True)
+            vms = int((self._last_res or {}).get("voice_ms") or 0)
+            name = "%d-%dms.wav" % (int(time.time() * 1000), vms)
+            (d / name).write_bytes(self._last_clip)
+            files = sorted(d.glob("*.wav"), key=lambda q: q.name)
+            for old in files[:-20]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+            logger.info("[音箱] 识别失败已留样：fails/%s（voice=%dms）", name, vms)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[音箱] 留样失败：%s", exc)
 
     def _save_clip(self, wav: bytes) -> None:
         """调试用：把这一轮抓到的 WAV 存下来（默认关，排查唤醒词时临时开）。
