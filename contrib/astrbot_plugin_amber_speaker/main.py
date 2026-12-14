@@ -1584,6 +1584,18 @@ class AmberSpeakerPlatform(Platform):
             "[音箱] 听到一段：%s 毫秒有声 / 整段 %s 毫秒 / 峰值 %s / 等了 %s 毫秒",
             res.get("voice_ms"), res.get("clip_ms"), res.get("peak"), res.get("wait_ms"),
         )
+        # 短促噪声直接丢，不送识别器。
+        #
+        # 为什么放在这里：ASR 对 200 毫秒的咔哒只会吐一个「。」，却要白等 0.3~0.5 秒，
+        # 还会占掉这一轮（期间新说的话排在后面）。2026-12-14 统计：一天 1017 段里有 549 段
+        # 只识别出标点（54%），其中相当一部分是这种又短又轻的杂音。
+        # 真人说「嗯」「啊」一般 300~600ms、峰值 1500 以上，所以门槛定在 400ms / 1200。
+        _vms = int(res.get("voice_ms") or 0)
+        _peak = int(res.get("peak") or 0)
+        if _vms < 400 and _peak < 1200:
+            logger.info("[音箱] 短促噪声，不送识别：%d 毫秒有声 / 峰值 %d", _vms, _peak)
+            return
+
         text = await self._transcribe()
         self._last_res = res
         self._last_text = text or ""
