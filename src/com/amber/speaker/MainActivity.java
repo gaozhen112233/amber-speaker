@@ -142,6 +142,8 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
     private long lastSpeechCommandAt;
     private long lineStartNanos;
     private int received;
+    /** 心跳跑过多少轮。自检用它证明「定时检查真的在跑」而不是只配了参数。 */
+    private int heartbeats;
     private boolean frameScheduled;
     /** 唤醒应答状态机。KWS 接上之前，由 POST /wake 模拟喊醒。 */
     private WakeState wake;
@@ -258,6 +260,7 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
             if (skit != null) {
                 skit.maybeStart();
             }
+            heartbeats++;
             heartbeat.postDelayed(this, HEARTBEAT_MS);
         }
     };
@@ -1931,6 +1934,171 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
     }
 
     @Override
+    /**
+     * /selftest：逐项自检「这一项到底有没有开起来」。
+     *
+     * <p>只放**能确定判定**的项。拿不准的宁可不报，也不要给出假阳性——
+     * 自检的价值在于可信，不在于项数多。
+     */
+    public String onSelfTest() {
+        java.util.List<String> rows = new java.util.ArrayList<String>();
+        java.util.List<String> bad = new java.util.ArrayList<String>();
+        int pass = 0;
+
+        // 1. 时钟（没有 RTC，开机停在 1977，靠网络对时）
+        long age = Clock.syncAgeMs();
+        boolean clockOk = Clock.trusted() && age >= 0 && age < 7L * 3600L * 1000L;
+        pass += add(rows, bad, "时钟", clockOk, clockOk
+                ? "已对时，" + (age / 1000) + " 秒前"
+                : (Clock.trusted() ? "上次对时偏久：" + (age / 1000) + " 秒前" : "还没对过时，定时与熄屏都不会生效"));
+
+        // 2. 渲染
+        long frames = gl == null ? -1 : gl.frames();
+        long contentAge = gl == null ? -1 : gl.contentAgeSec();
+        boolean renderOk = frames > 0 && contentAge >= 0 && contentAge < 60;
+        pass += add(rows, bad, "渲染", renderOk, renderOk
+                ? ("帧数 " + frames + "，画面 " + contentAge + " 秒前更新过")
+                : (frames <= 0 ? "GL 没出过帧" : "画面已 " + contentAge + " 秒没有新像素（可能是全黑）"));
+
+        // 3. 着色器（全黑的头号原因）
+        int shaders = countAssets("model/shaders");
+        pass += add(rows, bad, "着色器", shaders >= 20, shaders >= 20
+                ? (shaders + " 个")
+                : (shaders + " 个（应 ≥20，缺了会全黑，只有字幕）"));
+
+        // 4. 模型
+        int moc3 = countMoc3();
+        pass += add(rows, bad, "模型", moc3 > 0, moc3 > 0
+                ? (moc3 + " 个 .moc3")
+                : "没有模型：能跑，但只有灯光没有她（放 assets/model 或 /sdcard/amber/model）");
+
+        // 5. 定时播报（参数 + 心跳都要活）
+        boolean scheduleOk = Settings.scheduleEnabled() && heartbeats > 0 && Clock.minuteOfDay() >= 0;
+        pass += add(rows, bad, "定时播报", scheduleOk, scheduleOk
+                ? ("早 " + fmtMin(Settings.scheduleMorningMin()) + " / 晚 " + fmtMin(Settings.scheduleNightMin())
+                   + "，心跳已跑 " + heartbeats + " 轮")
+                : (!Settings.scheduleEnabled() ? "已关闭"
+                   : (heartbeats <= 0 ? "心跳没跑起来（定时不会触发）" : "时间不可信，无法判断时刻")));
+
+        // 6. 人体感应（PIR 节点）
+        java.io.File pir = new java.io.File("/dev/input/event5");
+        boolean pirOk = pir.canRead();
+        pass += add(rows, bad, "人体感应", pirOk, pirOk
+                ? (presenceWatch == null ? "节点可读" : "节点可读，最近证据 " + (presenceWatch.evidenceAgeMs() / 1000) + " 秒前")
+                : "读不到 /dev/input/event5（权限或 Magisk 脚本没生效）");
+
+        // 7. 摄像头
+        // 别用 /dev/video* 判：这台机器走 QCamera，节点名不是 video0（2026-12-14 自检因此误报过一次）。
+        // getNumberOfCameras() 不需要 open，不会占住摄像头。
+        int camCount;
+        try {
+            camCount = android.hardware.Camera.getNumberOfCameras();
+        } catch (Throwable t) {
+            camCount = -1;
+        }
+        boolean camOk = camCount > 0;
+        pass += add(rows, bad, "摄像头", camOk, camOk
+                ? (camCount + " 个可用")
+                : (camCount == 0 ? "系统报告没有摄像头" : "查询失败（相机服务异常）"));
+
+        // 8. 音量
+        boolean volOk = volumeGain > 0.05f;
+        pass += add(rows, bad, "音量", volOk, volOk
+                ? ("增益 " + Math.round(volumeGain * 100) + "%")
+                : "增益接近 0，她会说话但几乎听不见");
+
+        // 9. 麦克风
+        pass += add(rows, bad, "麦克风", !micMuted, micMuted
+                ? "已静音（她听不到你，喊名字也没用）" : "未静音");
+
+        // 10. 屏幕状态（正常运行时给个参考，不算失败项）
+        pass += add(rows, bad, "屏幕", true, screenOff ? "熄屏中" : "亮着");
+
+        int total = rows.size();
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"ok\":true,\"passed\":").append(pass).append(",\"total\":").append(total)
+                .append(",\"checks\":[");
+        for (int i = 0; i < rows.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(rows.get(i));
+        }
+        sb.append("],\"hint\":\"");
+        if (bad.isEmpty()) {
+            sb.append("全部通过。\"");
+        } else {
+            sb.append("未通过：");
+            for (int i = 0; i < bad.size(); i++) {
+                if (i > 0) {
+                    sb.append("、");
+                }
+                sb.append(bad.get(i));
+            }
+            sb.append("。\"");
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    private static int add(java.util.List<String> rows, java.util.List<String> bad,
+                           String name, boolean ok, String detail) {
+        rows.add(sItem(name, ok, detail));
+        if (!ok) {
+            bad.add(name);
+        }
+        return ok ? 1 : 0;
+    }
+
+    private static String sItem(String name, boolean ok, String detail) {
+        return "{\"name\":\"" + esc(name) + "\",\"ok\":" + (ok ? "true" : "false")
+                + ",\"detail\":\"" + esc(detail) + "\"}";
+    }
+
+    private static String esc(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ");
+    }
+
+    private static String fmtMin(int m) {
+        return String.format("%02d:%02d", m / 60, m % 60);
+    }
+
+    /** assets 下某个目录有几个文件（不存在算 0）。 */
+    private int countAssets(String dir) {
+        try {
+            String[] list = getAssets().list(dir);
+            return list == null ? 0 : list.length;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 模型 .moc3 个数：assets/model 与 /sdcard/amber/model 都算。 */
+    private int countMoc3() {
+        int n = 0;
+        try {
+            String[] list = getAssets().list("model");
+            if (list != null) {
+                for (String f : list) {
+                    if (f.endsWith(".moc3")) {
+                        n++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        java.io.File[] fs = new java.io.File("/sdcard/amber/model").listFiles();
+        if (fs != null) {
+            for (java.io.File f : fs) {
+                if (f.getName().endsWith(".moc3")) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+
     public String onState() {
         boolean speaking = current != null && !current.done();
         long now = SystemClock.elapsedRealtime();

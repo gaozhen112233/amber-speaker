@@ -68,6 +68,16 @@ public final class SayServer {
         String onState();
 
         /**
+         * /selftest 的响应体：逐项自检「这一项到底有没有开起来」。
+         *
+         * <p>为什么需要：部署完成后，「显示正常但没有模型」「能说话但听不到人」
+         * 这类问题都要等到实际使用才发现，而且日志里看不出是哪一环没起来。
+         * 自检把能确定判定的项一次列清（时钟、渲染、着色器、模型、定时、传感器、摄像头、音频），
+         * 新部署的人第一件事就是调它。
+         */
+        String onSelfTest();
+
+        /**
          * 现在能不能开麦克风听人说话。
          *
          * <p>不只是「有没有在说话」：她可能刚播完最后一句、或者还有一句在等配音、
@@ -319,6 +329,8 @@ public final class SayServer {
                 handleSnapshot(socket.getOutputStream());
             } else if ("GET".equals(method) && path.startsWith("/state")) {
                 respond(socket.getOutputStream(), 200, listener.onState());
+            } else if ("GET".equals(method) && path.startsWith("/selftest")) {
+                respond(socket.getOutputStream(), 200, listener.onSelfTest());
             } else if ("GET".equals(method) && path.startsWith("/record")) {
                 handleRecord(query, socket.getOutputStream());
             } else if ("GET".equals(method) && path.startsWith("/listen")) {
