@@ -170,6 +170,7 @@ docs/                 部署、硬件、设置、接口、排障、二次开发
 | 文档                                                 | 内容                                                        |
 | -------------------------------------------------- | --------------------------------------------------------- |
 | [docs/DEPLOY.md](docs/DEPLOY.md)                   | **从零部署**：系统准备 → Magisk → 权限 → 编译 → 安装 → 自启 → AstrBot → 验收 |
+| [docs/DEPLOY.md#14-云端部署](docs/DEPLOY.md) | **云端部署**：AstrBot 在云上、音箱在家里怎么打通（frp / ZeroTier / relay），以及 8788 为什么不能暴露公网 |
 | [docs/HARDWARE.md](docs/HARDWARE.md)               | 这台机器的硬事实：屏幕方向、灯带协议、传感器、五个按键、电源                            |
 | [docs/ASTRBOT.md](docs/ASTRBOT.md)                 | 插件配置逐项说明、语音闭环、TTS、QQ 双通道                                  |
 | [docs/SETTINGS.md](docs/SETTINGS.md)               | 可改设置总表（调参台 / 插件 / 代码）                                     |
