@@ -11,7 +11,14 @@ jni/build/
 # ---------- 不进仓库的资源（体积大 / 有版权 / 含个人信息）----------
 # Live2D 模型：每个 15~20MB，且是各自作者的版权作品，不能随代码分发。
 # 自己放：assets/model/（默认）、assets/model_miku/、assets/model_sakura/
-/assets/model/
+#
+# 唯一例外：model/shaders/ 必须入库。
+# 2026-12-14 教训：整个目录被忽略后，别人 clone 构建出的包**没有着色器**，
+# 于是绘制照跑、日志正常、屏幕全黑（朋友部署时就是这么踩的，排查了半天）。
+# 着色器是 Cubism SDK 的 GLSL 源文本，几十 KB，不含模型与贴图。
+/assets/model/*
+!/assets/model/shaders/
+!/assets/model/shaders/**
 /assets/model_miku/
 /assets/model_sakura/
 # 预录音频（唤醒应答）：是本人/本机 TTS 生成的声音，不公开
