@@ -238,13 +238,41 @@ public final class Voice {
         cache.clear();
     }
 
+    /** asset 开头 256 字节的哈希，用作缓存键的一部分（内容变了键就变）。 */
+    private String assetStamp(String name) {
+        InputStream in = null;
+        try {
+            in = context.getAssets().open("voice/" + name);
+            byte[] buf = new byte[256];
+            int n = in.read(buf);
+            long h = 1125899906842597L;
+            for (int i = 0; i < n; i++) {
+                h = 31L * h + buf[i];
+            }
+            return Long.toHexString(h & 0xffffffffL);
+        } catch (IOException e) {
+            return "x";
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
     /** 下载到缓存；已经下过就直接用。 */
     private File fetch(String address) throws IOException {
         if (address.startsWith("asset://")) {
             // APK 内置的预录音（唤醒应答这类延迟敏感的高频短句）。
             // 从 assets 解到缓存文件，复用下面的解码/播放链路，不走网络。
             String name = address.substring("asset://".length());
-            File target = new File(context.getCacheDir(), "voice-asset-" + name);
+            // 2026-12-15 踩过的坑：缓存只判 length()>0。修好 assets 里的坏 WAV 头、
+            // 重新装了包，设备仍然拿旧的坏文件去播（Prepare failed status=0x1）。
+            // 缓存名带上资产开头 256 字节的哈希 → 文件一改，旧缓存自动失效。
+            File target = new File(context.getCacheDir(),
+                    "voice-asset-" + assetStamp(name) + "-" + name);
             if (target.length() > 0) {
                 return target;
             }
