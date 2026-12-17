@@ -132,6 +132,8 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
     private long lastAudioEndAt;
     /** 播放结束后多久内仍然拒绝 /listen（毫秒）。80ms 只盖住喇叭最后一个采样和 HAL 切换。 */
     private static final long LISTEN_TAIL_GUARD_MS = 80;
+    /** 上一次已经为「音频还没放完」打过日志的那句（按 lineStartNanos 去重，别每帧刷）。 */
+    private long lastHoldLine = -1;
     /**
      * 收到 /say 或 /wake 之后多久内拒绝 /listen。500ms 用来盖住「请求已到、但主线程
      * 还没把第一句放进播放队列」的那一小段空档——这段时间设备看起来是空闲的，
@@ -2356,6 +2358,12 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
             boolean audioHold = voiced && voice.playing()
                     && (frameTimeNanos - lineStartNanos) / 1000000L
                            < (long) voice.durationMs() + 5000L;
+            if (audioHold && lastHoldLine != lineStartNanos) {
+                lastHoldLine = lineStartNanos;
+                Log.i(TAG, "换段等待：字速已到，音频还在放（"
+                        + (frameTimeNanos - lineStartNanos) / 1000000L + " / "
+                        + voice.durationMs() + " ms）");
+            }
             if (!audioHold) {
                 voice.stop();
                 voiced = false;
