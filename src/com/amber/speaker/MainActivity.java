@@ -2346,12 +2346,24 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
         }
 
         if (current != null && current.done()) {
-            voice.stop();
-            voiced = false;
-            current = null;
-            lastAudioEndAt = SystemClock.elapsedRealtime();
-            if (wake != null) {
-                wake.onSpeakingEnd();
+            // 有配音时以「音频真的放完」为准再切下一句（2026-12-17）。
+            //
+            // Line 的时长只按字速算（5 字/秒 + 〔动作〕停顿），TTS 实际更慢、句尾还带拖音：
+            // 字速算到点就把 voice.stop() 硬切，下一段（chunks 拆出来的「后半句」）立刻接着播，
+            // 听感就是「上一句没说完就断开说下一句」。分段本身没问题，错在换段时机。
+            //
+            // 上限 durationMs + 5 秒：防 MediaPlayer 状态异常时 playing() 一直为 true 把句子卡死。
+            boolean audioHold = voiced && voice.playing()
+                    && (frameTimeNanos - lineStartNanos) / 1000000L
+                           < (long) voice.durationMs() + 5000L;
+            if (!audioHold) {
+                voice.stop();
+                voiced = false;
+                current = null;
+                lastAudioEndAt = SystemClock.elapsedRealtime();
+                if (wake != null) {
+                    wake.onSpeakingEnd();
+                }
             }
         }
 
