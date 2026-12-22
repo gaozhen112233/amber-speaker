@@ -1759,7 +1759,11 @@ class AmberSpeakerPlatform(Platform):
             # 但设备端 busyForListen 已经把「刚收到 /wake」也算忙，这里只要等它播完
             # 再让出一个很短的静默即可。不能多等：人听完「小鱼在的」往往紧接着就说话，
             # 多等 1 秒就会把那句整句错过（18:39 实测就是这样丢掉「现在几点」的）。
-            await self._wait_until_idle(min_wait=0.1, quiet_for=0.1, timeout=30.0)
+            # 应声是本地预录，播完就干净（且 device busyForListen 自带 80ms 尾保）：
+            # 插件这边原来还额外等 tail_ms ≥ 900ms，加上 0.1 秒轮询 —— 实测 18:55
+            # 「只喊了名字」到重新开麦被拖到 3.4 秒。这一轮把尾保收到 120ms、轮询 50ms。
+            await self._wait_until_idle(min_wait=0.05, quiet_for=0.05, timeout=30.0,
+                                        tail_guard_ms=120.0, poll=0.05)
             # 这里已经等到「应声播完 + 尾音保护」，_voice_loop 收尾再固定 sleep(0.8)
             # 等于让人白白多等一次：实测 12:55 从说完「小鱼」到重新开麦约 4.5 秒，
             # 应声本身 1.5 秒之外，固定 sleep 又吃掉 0.8 秒。只这一轮跳过它（2026-12-22）。
@@ -2031,7 +2035,8 @@ class AmberSpeakerPlatform(Platform):
         return False
 
     async def _wait_until_idle(self, min_wait: float = 0.1, quiet_for: float = 0.1,
-                               timeout: float = 90.0) -> None:
+                               timeout: float = 90.0, tail_guard_ms: float = 900.0,
+                               poll: float = 0.1) -> None:
         """等设备真的安静下来：连续 `quiet_for` 秒不忙，且至少过了 `min_wait` 秒。
 
         <p>「忙」的判断不只看 speaking：还要看排队、配音、以及设备端的**尾音保护**
@@ -2049,7 +2054,7 @@ class AmberSpeakerPlatform(Platform):
             if not busy:
                 busy = bool(st.get("speaking") or st.get("queued") or st.get("audio"))
             tail = st.get("tail_ms")
-            if isinstance(tail, (int, float)) and 0 <= tail < 900:
+            if isinstance(tail, (int, float)) and 0 <= tail < tail_guard_ms:
                 busy = True
             now = time.time()
             if busy:
@@ -2059,7 +2064,7 @@ class AmberSpeakerPlatform(Platform):
                     idle_since = now
                 if (now - idle_since) >= quiet_for and (now - start) >= min_wait:
                     return
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(poll)
 
     async def _finish_turn(self, reply_seq: int) -> None:
         """一轮对话收尾：先等回复真的出来，再等它真的播完（含尾音保护）。"""
