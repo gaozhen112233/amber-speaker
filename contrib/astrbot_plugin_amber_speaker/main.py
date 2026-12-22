@@ -902,6 +902,8 @@ class AmberSpeakerPlatform(Platform):
         # 正在处理一轮（识别/生成/播放），这期间不再开新的监听，
         # 否则会把她自己的喇叭声当成「有人在说话」录进来。
         self._voice_busy = False
+        # 只喊名字那一轮：应声播完、_wait_until_idle 已确认空闲，就不要再 sleep 0.8 秒
+        self._skip_tail_sleep = False
 
         # 关机态（米家 / 手机一键）。关了就灭屏 + 不调 /listen、丢弃 /utter，
         # 别人再怎么喊也不应。开机恢复。
@@ -1573,8 +1575,14 @@ class AmberSpeakerPlatform(Platform):
                 logger.warning("[音箱] 处理听到的话失败：%s", exc)
             finally:
                 self._voice_busy = False
-                # 刚说完话，别立刻接着听——尾巴、椅子响容易被当成新的一句
-                await asyncio.sleep(0.8)
+                if self._skip_tail_sleep:
+                    # 只喊名字：应声已播完且 _wait_until_idle 确认过空闲，立刻回去听。
+                    self._skip_tail_sleep = False
+                    await asyncio.sleep(0.05)
+                    logger.info("[音箱] 只喊名字收尾：跳过 0.8 秒静默，立刻重新开麦")
+                else:
+                    # 刚说完话，别立刻接着听——尾巴、椅子响容易被当成新的一句
+                    await asyncio.sleep(0.8)
 
     async def _handle_heard(self, res: dict) -> None:
         """处理一段抓到的人声。"""
@@ -1752,6 +1760,10 @@ class AmberSpeakerPlatform(Platform):
             # 再让出一个很短的静默即可。不能多等：人听完「小鱼在的」往往紧接着就说话，
             # 多等 1 秒就会把那句整句错过（18:39 实测就是这样丢掉「现在几点」的）。
             await self._wait_until_idle(min_wait=0.1, quiet_for=0.1, timeout=30.0)
+            # 这里已经等到「应声播完 + 尾音保护」，_voice_loop 收尾再固定 sleep(0.8)
+            # 等于让人白白多等一次：实测 12:55 从说完「小鱼」到重新开麦约 4.5 秒，
+            # 应声本身 1.5 秒之外，固定 sleep 又吃掉 0.8 秒。只这一轮跳过它（2026-12-22）。
+            self._skip_tail_sleep = True
             # 窗口从「重新开始听」这一刻起算，而不是从 /wake 那一下起算。
             self._wake_at = time.time()
             return
