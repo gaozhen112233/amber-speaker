@@ -113,6 +113,8 @@ python tools/setup_first_build.py
 
 > 着色器本身**不需要你编译**：`assets/model/shaders/*.frag` 是 GLSL 源码，运行时由 GPU 驱动编译。所以 `libambergl.so` 里找不到 GLSL 是正常的——别拿这个判断“画不出模型”。
 
+> **预录台词（`assets/voice/`，不入库，自备）**：放好后跑一次 `python tools/trim_wake_ack.py` 裁掉应声 WAV（`xiaoyuzaide` / `xiaoyushoudao`）的尾部静音。应声播放期间麦克风是关着的，那 0.3~0.4 秒静音会直接推迟唤醒后重新开麦；自检第 6 项会检查并在尾静音过长时提醒。
+
 ```bash
 # 1. 编译（会自动探测 SDK / JDK，也可以用 ANDROID_HOME / JAVA_HOME 指定）
 python jni/build.py      # 先编 native（上面三样齐了才编得过）

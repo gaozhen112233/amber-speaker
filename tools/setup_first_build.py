@@ -52,6 +52,38 @@ def exists(path):
     return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
+def voice_tail_ms(path):
+    """WAV 末尾连续静音多少毫秒（20ms 一帧，低于峰值 3% 算静音）。读不了返回 -1。"""
+    try:
+        import array
+        import math
+        import wave
+        w = wave.open(path, "rb")
+        ch, sw, fr, nf = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+        raw = w.readframes(nf)
+        w.close()
+        if sw != 2 or ch != 1 or nf <= 0:
+            return -1
+        a = array.array("h")
+        a.frombytes(raw)
+        step = max(1, int(fr * 0.02))
+        rms = []
+        for i in range(0, len(a) - step + 1, step):
+            t = sum(float(x) * x for x in a[i:i + step]) / step
+            rms.append(math.sqrt(t))
+        if not rms:
+            return -1
+        th = max(60.0, max(rms) * 0.03)
+        tail = 0
+        for v in reversed(rms):
+            if v >= th:
+                break
+            tail += 1
+        return tail * 20
+    except Exception:
+        return -1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sdk", default=DEFAULT_SDK, help="Cubism SDK 根目录")
@@ -64,7 +96,7 @@ def main():
     print()
 
     # ---- 1. Cubism Core 静态库 ----
-    print("[1/5] Cubism Core 静态库")
+    print("[1/6] Cubism Core 静态库")
     if exists(CORE_PATCHED):
         say("✓", "已就绪：%s" % os.path.basename(CORE_PATCHED))
         ok.append("core")
@@ -87,7 +119,7 @@ def main():
             bad.append("core")
 
     # ---- 2. libm 硬浮点补丁 ----
-    print("[2/5] libm 硬浮点补丁（旋转塌陷那个）")
+    print("[2/6] libm 硬浮点补丁（旋转塌陷那个）")
     if "core_patch" in todo or not exists(CORE_PATCHED):
         if args.check:
             say("·", "待执行 tools/patch_core_armv7.py")
@@ -107,7 +139,7 @@ def main():
         say("✓", "已就绪")
 
     # ---- 3. 着色器源 + 补丁 ----
-    print("[3/5] 着色器（CubismShader_OpenGLES2.cpp）")
+    print("[3/6] 着色器（CubismShader_OpenGLES2.cpp）")
     if exists(SHADER_CPP):
         with open(SHADER_CPP, "rb") as f:
             patched = b"AMBER_SHADER_PREFIX" in f.read()
@@ -133,7 +165,7 @@ def main():
             bad.append("shader")
 
     # ---- 4. 渲染器补丁 ----
-    print("[4/5] 渲染器（CubismRenderer_OpenGLES2.cpp）")
+    print("[4/6] 渲染器（CubismRenderer_OpenGLES2.cpp）")
     if exists(RENDERER_CPP):
         say("✓", "已就绪")
         ok.append("renderer")
@@ -157,7 +189,7 @@ def main():
             bad.append("renderer")
 
     # ---- 5. 着色器 + 模型（分开判：缺着色器是全黑，缺模型是只有灯光）----
-    print("[5/5] 着色器与模型")
+    print("[5/6] 着色器与模型")
     model_dir = os.path.join(PROJ, "assets", "model")
     shader_dir = os.path.join(model_dir, "shaders")
     shader_n = len(os.listdir(shader_dir)) if os.path.isdir(shader_dir) else 0
@@ -188,6 +220,32 @@ def main():
     else:
         say("!", "缺 assets/model —— 同上，只有灯光没有她")
         todo.append("model")
+
+    # ---- 6. 预录台词（assets/voice 不入库，自备）----
+    print("[6/6] 预录台词（assets/voice）")
+    voice_dir = os.path.join(PROJ, "assets", "voice")
+    wavs = []
+    if os.path.isdir(voice_dir):
+        wavs = [f for f in os.listdir(voice_dir) if f.lower().endswith(".wav")]
+    if not wavs:
+        say("!", "没有预录音（assets/voice 为空）—— 应声/播报会回落到 TTS；设备端没有 TTS，会只有字幕")
+        todo.append("voice")
+    else:
+        say("✓", "预录 %d 个 wav" % len(wavs))
+        ok.append("voice")
+        long_tail = []
+        for name in ("xiaoyuzaide.wav", "xiaoyushoudao.wav"):
+            fpath = os.path.join(voice_dir, name)
+            if os.path.isfile(fpath):
+                tail_ms = voice_tail_ms(fpath)
+                if tail_ms > 150:
+                    long_tail.append("%s（尾静音 %dms）" % (name, tail_ms))
+        if long_tail:
+            say("!", "应声 wav 尾巴静音偏长：%s" % "、".join(long_tail))
+            say(" ", "应声播放期间麦克风是关着的，尾静音会推迟重新开麦 → 跑一次 python tools/trim_wake_ack.py")
+            todo.append("voice_trim")
+        else:
+            say("✓", "应声 wav 无过长尾静音（或已裁过）")
 
     # ---- 结论 ----
     print()
