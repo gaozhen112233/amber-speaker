@@ -2249,6 +2249,13 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
                 && now - lastAudioEndAt < LISTEN_TAIL_GUARD_MS;
     }
 
+    @Override
+    public boolean idleUnwoken() {
+        // 未唤醒待机 = WakeState 相位 idle；唤醒应答完 / 她说完后进入 listening 相位，
+        // 那是连续对话窗口，要按正常尾静音走（见 Listener.quietNeedMs）。
+        return wake == null || wake.phase() == WakeState.PHASE_IDLE;
+    }
+
     /**
      * 执行熄屏 / 亮屏动作。
      *

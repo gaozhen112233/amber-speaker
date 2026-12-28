@@ -80,16 +80,17 @@ public final class Listener {
      *
      * <p>阈值跟着「已经说了多久」走：说得越久，越可能还在继续说，越应该肯等。
      */
-    private static int quietNeedMs(int voiceMs) {
+    private static int quietNeedMs(int voiceMs, boolean idleQuickTail) {
         // 基准值来自 /settings 的 quiet_end（默认 1400），档位只做小偏移：
         // 说得越久越可能还在继续说，就更肯多等一点。
         int base = com.amber.speaker.Settings.quietEndMs();
-        // 短句快收（2026-12-28）：像「大肥鱼」「小鱼」只有 0.5~0.8 秒有声，人喊完就停着等应答，
-        // 再按 base(1400ms) 等尾静音是白等——实测喊完「大肥鱼」到听见「我在呢」约 2 秒，
-        // 其中 1.4 秒都耗在这里。不足 1 秒的短句缩到 600ms：
-        // 代价是「帮我……（停 0.7 秒）……把灯关了」这类「短开头+长停顿」会被切成两段。
-        if (voiceMs < 1000) {
-            return Math.min(base, 600);
+        // 短句快收（2026-12-28 改：只在「未唤醒的待机」状态生效）。
+        // 还没唤醒时，不足 1 秒的短句大概率就是唤醒词（「大肥鱼」「小鱼」0.5~0.8 秒），
+        // 人喊完就停着等应答，再等满 1.4 秒尾静音纯属白等 → 缩到 500ms。
+        // 已唤醒进入连续对话（listening/speaking/waking）时必须照常等尾音，
+        // 否则「帮我……（停 0.7 秒）……把灯关了」这种短开头+停顿会被切成两段、只听半句。
+        if (idleQuickTail && voiceMs < 1000) {
+            return Math.min(base, 500);
         }
         if (voiceMs >= 5000) {
             return base + 300;
@@ -194,7 +195,7 @@ public final class Listener {
     public static Result listen(int maxSec, int needMs, String path,
                                 java.util.concurrent.atomic.AtomicBoolean abort,
                                 int audioSource) throws IOException {
-        return listen(maxSec, needMs, path, abort, audioSource, false);
+        return listen(maxSec, needMs, path, abort, audioSource, false, false);
     }
 
     /**
@@ -208,6 +209,20 @@ public final class Listener {
     public static Result listen(int maxSec, int needMs, String path,
                                 java.util.concurrent.atomic.AtomicBoolean abort,
                                 int audioSource, boolean aecOn) throws IOException {
+        return listen(maxSec, needMs, path, abort, audioSource, aecOn, false);
+    }
+
+    /**
+     * 完整版本 + 「未唤醒待机」标志。
+     *
+     * @param idleQuickTail true = 当前处于未唤醒的待机状态（WakeState phase=idle）。
+     *                      此时不足 1 秒的短句（大概率是唤醒词）不等满 quiet_end，
+     *                      静 500ms 就收尾，唤醒应答快约 0.9 秒；已唤醒的连续对话必须传 false。
+     */
+    public static Result listen(int maxSec, int needMs, String path,
+                                java.util.concurrent.atomic.AtomicBoolean abort,
+                                int audioSource, boolean aecOn,
+                                boolean idleQuickTail) throws IOException {
         final int channel = AudioFormat.CHANNEL_IN_MONO;
         final int encoding = AudioFormat.ENCODING_PCM_16BIT;
 
@@ -388,7 +403,7 @@ public final class Listener {
 
                 // 条件：累计有声够长，并且已经连续静了「这一句该等的静音」（一句话说完了）
                 if (voiceFrames * 20 >= needMs
-                        && quietRun * 20 >= quietNeedMs(voiceFrames * 20)) {
+                        && quietRun * 20 >= quietNeedMs(voiceFrames * 20, idleQuickTail)) {
                     break;
                 }
                 // 硬上限：一句话最多认 8 秒。超过之后只要静了 0.6 秒就收。

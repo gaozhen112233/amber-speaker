@@ -91,6 +91,15 @@ public final class SayServer {
         boolean busyForListen();
 
         /**
+         * 当前是不是「未唤醒的待机」状态（WakeState 相位 = idle）。
+         *
+         * <p>/listen 把结果传给 VAD：待机时不足 1 秒的短句大概率是唤醒词，静 500ms
+         * 就收尾（唤醒快 ~0.9 秒）；已唤醒进入连续对话后照常等满 quiet_end，
+         * 避免「帮我……（停一下）……把灯关了」被切成两段。
+         */
+        boolean idleUnwoken();
+
+        /**
          * 时间同步（POST /clock）。这台机器没有 RTC 电池，开机时间停在 1977 年，
          * 断网时也没法自己 NTP 对时，所以由外部（AstrBot / PC 探针）把真实时间推进来。
          * 设备端只记偏移量，不改系统时间。
@@ -665,10 +674,12 @@ public final class SayServer {
             return;
         }
         listenAbort.set(false);
+        final boolean idleUnwoken = listener.idleUnwoken();
         try {
             com.amber.speaker.sound.Listener.Result r =
                     com.amber.speaker.sound.Listener.listen(
-                            max, need, "/sdcard/amber_heard.wav", listenAbort, audioSource, aecOn);
+                            max, need, "/sdcard/amber_heard.wav", listenAbort, audioSource, aecOn,
+                            idleUnwoken);
             Log.i("AmberListen", "/listen 返回 hit=" + r.hit + " voice=" + r.voiceMs
                     + " 用时=" + (System.currentTimeMillis() - listenT0) + "ms");
             // 听到人声就是最硬的「人在场」证据：比开相机看有没有脸更可靠，而且零成本。
