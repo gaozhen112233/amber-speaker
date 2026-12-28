@@ -682,14 +682,18 @@ public final class SayServer {
                             idleUnwoken);
             Log.i("AmberListen", "/listen 返回 hit=" + r.hit + " voice=" + r.voiceMs
                     + " 用时=" + (System.currentTimeMillis() - listenT0) + "ms");
-            // 听到人声就是最硬的「人在场」证据：比开相机看有没有脸更可靠，而且零成本。
-            if (r.voiceMs >= 500) {
-                com.amber.speaker.sensor.PresenceWatch pw =
-                        com.amber.speaker.sensor.PresenceWatch.current;
-                if (pw != null) {
-                    pw.noteEvidence("voice " + r.voiceMs + "ms");
-                }
-            }
+            // 这里原来有一条「听到人声 ≥500ms 就记一条在场证据」——2026-12-28 已删除。
+            //
+            // 为什么要删：/listen 返回的 voiceMs 只是「有声音」，不分是谁——电视、音乐、
+            // 窗外人声、她自己播放的尾音都会命中。于是人不在家时，只要环境有声音，
+            // 窗口就永远不过期 → present 一直 true → 回家时永远等不到「你回来了？」，
+            // 在场搭话也会在没人的时候算着停留时间。用户实测 18:18:59 回家的第一条证据
+            // 正是 `证据 voice 1860ms`，把「真正到家的 PIR」挡在了「不在场」判定之外。
+            //
+            // 现在在场证据只认「明确指向人」的四类：
+            //   PIR 运动（onMotionArrival）、触摸/按键（onMotion）、
+            //   唤醒（onWake 里的 onMotion，喊名字/HTTP /wake/按键都算）、
+            //   相机确认看到人、以及已在场时的对话续期（refresh）。
             respond(out, 200, r.toJson());
         } catch (Exception e) {
             String msg = String.valueOf(e.getMessage()).replace("\"", "'");
