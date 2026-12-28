@@ -2315,8 +2315,29 @@ public final class MainActivity extends Activity implements SayServer.Listener, 
 
     // ---------------------------------------------------------------- 时间轴
 
+    /** 主线程帧率诊断（每 ~3 秒一行，只在帧循环跑着的时候打）。 */
+    private long uiLastFrameNanos;
+    private long uiAccumNanos;
+    private int uiFrameCount;
+
     @Override
     public void doFrame(long frameTimeNanos) {
+        // 诊断：主线程 Choreographer 回调的真实节奏。字幕逐字/淡入跟着它走，
+        // 如果这里远低于 60fps，说明字幕掉帧是主线程被拖慢（不是字幕自身慢）。
+        if (uiLastFrameNanos != 0) {
+            long df = frameTimeNanos - uiLastFrameNanos;
+            if (df > 0 && df < 200000000L) {
+                uiAccumNanos += df;
+                uiFrameCount++;
+            }
+        }
+        uiLastFrameNanos = frameTimeNanos;
+        if (uiAccumNanos >= 3000000000L && uiFrameCount > 0) {
+            Log.i(TAG, String.format(java.util.Locale.US, "主线程帧率 %.1f fps",
+                    uiFrameCount * 1e9 / uiAccumNanos));
+            uiAccumNanos = 0;
+            uiFrameCount = 0;
+        }
         // 每帧推一下状态机：唤醒后没人说话、或大模型一直不回复，超时会自己回 idle
         if (wake != null) {
             wake.tick(SystemClock.elapsedRealtime());

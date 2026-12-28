@@ -84,6 +84,13 @@ public final class Listener {
         // 基准值来自 /settings 的 quiet_end（默认 1400），档位只做小偏移：
         // 说得越久越可能还在继续说，就更肯多等一点。
         int base = com.amber.speaker.Settings.quietEndMs();
+        // 短句快收（2026-12-28）：像「大肥鱼」「小鱼」只有 0.5~0.8 秒有声，人喊完就停着等应答，
+        // 再按 base(1400ms) 等尾静音是白等——实测喊完「大肥鱼」到听见「我在呢」约 2 秒，
+        // 其中 1.4 秒都耗在这里。不足 1 秒的短句缩到 600ms：
+        // 代价是「帮我……（停 0.7 秒）……把灯关了」这类「短开头+长停顿」会被切成两段。
+        if (voiceMs < 1000) {
+            return Math.min(base, 600);
+        }
         if (voiceMs >= 5000) {
             return base + 300;
         }
