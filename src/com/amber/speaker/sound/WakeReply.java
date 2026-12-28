@@ -55,6 +55,11 @@ public final class WakeReply {
         PRERECORDED.put("今天记得早点睡哦", "zaodian_shui.wav");
         // 定时播报（v1.17）——到点主动说，固定台词不随机。
         PRERECORDED.put("早上好呀主人", "zaoshanghao.wav");
+        // 早晨走近唤醒的关心话（2026-12-28 用角色音色 dafeiyu3_r1 合成；原「早呀，今天外面天气不错」
+        // 已从走近台词里移除——万一下雨/阴天会自相矛盾）
+        PRERECORDED.put("早上好呀，昨晚睡得好吗", "zaochen_1.wav");
+        PRERECORDED.put("早呀，记得吃早饭哦", "zaochen_2.wav");
+        PRERECORDED.put("早安，先喝杯温水吧", "zaochen_3.wav");
         PRERECORDED.put("好困啊~我去睡了~晚安主人", "shuile_wanan.wav");
         // 早晚播报的扩展台词（2026-12-07 用 CosyVoice2 合成，text 与 WakeState 的台词池一一对应）。
         // 加句子时三处要一起改：WakeState 的池子、这里登记、assets/voice 里的 wav。
@@ -126,11 +131,14 @@ public final class WakeReply {
      * 早晨触发走近唤醒，人往往刚睡醒从卧室走出来，说「你终于回来了」很怪；
      * 这时只需要「早上好 / 你来了」的意思。
      *
-     * <p>四句都已登记在 {@link #PRERECORDED}（复用现有音频，不新增录音）：
-     * 早上好呀主人 / 早安，今天也要好好的 / 早呀，今天外面天气不错 / 你来啦。
+     * <p>六句都已登记在 {@link #PRERECORDED}：早上好呀主人 / 早安，今天也要好好的 /
+     * 早上好呀，昨晚睡得好吗 / 早呀，记得吃早饭哦 / 早安，先喝杯温水吧 / 你来啦。
+     * 不写「外面天气不错」这类会被天气打脸的话（2026-12-28 用户去掉）。
      */
     private static final String[] MORNING_PROXIMITY_OPENERS = {
-            "早上好呀主人", "早安，今天也要好好的", "早呀，今天外面天气不错", "你来啦",
+            "早上好呀主人", "早安，今天也要好好的",
+            "早上好呀，昨晚睡得好吗", "早呀，记得吃早饭哦", "早安，先喝杯温水吧",
+            "你来啦",
     };
 
     /** 早晨窗口：当天第 481 分钟（08:01）起，到第 631 分钟（10:31）前，即 08:01–10:30。 */
