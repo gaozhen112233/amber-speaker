@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
+import com.amber.speaker.Clock;
 import java.util.Set;
 
 /**
@@ -118,6 +119,25 @@ public final class WakeReply {
     };
 
     /**
+     * 早晨时段（05:00–11:00）走近唤醒的应答候选。
+     *
+     * <p>为什么单独分一组（2026-12-28 用户提出）：原来的 PROXIMITY_OPENERS 里全是
+     * 「你终于回来啦？我好想你呀」「下次你早点回来呀」这种「从外面回家」才合适的话。
+     * 早晨触发走近唤醒，人往往刚睡醒从卧室走出来，说「你终于回来了」很怪；
+     * 这时只需要「早上好 / 你来了」的意思。
+     *
+     * <p>四句都已登记在 {@link #PRERECORDED}（复用现有音频，不新增录音）：
+     * 早上好呀主人 / 早安，今天也要好好的 / 早呀，今天外面天气不错 / 你来啦。
+     */
+    private static final String[] MORNING_PROXIMITY_OPENERS = {
+            "早上好呀主人", "早安，今天也要好好的", "早呀，今天外面天气不错", "你来啦",
+    };
+
+    /** 早晨窗口：当天第 300 分钟（05:00）起，到第 660 分钟（11:00）前。 */
+    private static final int MORNING_START_MIN = 5 * 60;
+    private static final int MORNING_END_MIN = 11 * 60;
+
+    /**
      * 在场停留搭话（持续在场超时）的候选，随机挑一条。语气更「主动关心」，
      * 和走近唤醒的「打招呼」区分开。
      */
@@ -201,7 +221,11 @@ public final class WakeReply {
     public static String openingFor(String source) {
         String[] pool;
         if ("proximity".equals(source)) {
-            pool = PROXIMITY_OPENERS;
+            // 早晨（05:00–11:00）用「早上好/你来了」那组，其余时间用「你回来啦」那组。
+            // 墙钟不可信时 Clock.minuteOfDay() 返回 -1，落到普通那组（宁可按平时说，不说错话）。
+            int m = Clock.minuteOfDay();
+            pool = (m >= MORNING_START_MIN && m < MORNING_END_MIN)
+                    ? MORNING_PROXIMITY_OPENERS : PROXIMITY_OPENERS;
         } else if ("presence".equals(source)) {
             pool = PRESENCE_OPENERS;
         } else {
