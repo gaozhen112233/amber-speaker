@@ -224,6 +224,42 @@ PLATFORM_CONFIG_METADATA = {
 
 # 〔〕里的动作词：既不上屏也不朗读，只触发动作。
 _ACTION_RE = re.compile(r"〔[^〕]*〕")
+
+# ---------------------------------------------------------------- 出站净化（非音箱平台）
+
+# 2026-12-31：朋友部署后微信里出现〔动作〕旁白。原因和 QQ 一样——音箱侧教它写〔动作〕，
+# 而别的平台（QQ/微信/Telegram…）和音箱共用会话/人设时，动作词会顺着共享历史流出去。
+# 原来的 contrib/astrbot_plugin_qq_plaintext 只认 aiocqhttp（且要另装一个插件），
+# 换微信、换别的适配器就不管用了。这里把净化内置到主插件：**不消费动作词的平台一律去掉**。
+_OUT_CUE_RE = re.compile(r"[〔〖][^〔〕〖〗]{0,30}[〕〗]")
+_OUT_MULTI_SPACE_RE = re.compile(r"[ \t\u3000]{2,}")
+_OUT_SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t\u3000]+([，。！？、；：,.!?;:）】」』])")
+
+# 会真的拿〔动作〕去驱动身体的平台：只有它们保留动作词，其余平台出口都净化。
+_CUE_CONSUMER_TYPES = ("amber_speaker", "fishbuddy")
+
+
+def strip_action_cues(text: str) -> str:
+    """去掉出站文字里的〔动作〕/〖动作〗，并抹平留下的多余空格。"""
+    out = _OUT_CUE_RE.sub("", text)
+    out = _OUT_MULTI_SPACE_RE.sub(" ", out)
+    out = _OUT_SPACE_BEFORE_PUNCT_RE.sub(r"\1", out)
+    return out.strip()
+
+
+def event_uses_cues(event) -> bool:
+    """这个事件所在的平台是否自己会消费动作词（音箱 / 鱼搭子）。"""
+    try:
+        names = {
+            str(event.get_platform_name() or "").lower(),
+            str(event.get_platform_id() or "").lower(),
+        }
+        umo = str(getattr(event, "unified_msg_origin", "") or "").lower()
+    except Exception:  # noqa: BLE001
+        return False
+    if any(n in _CUE_CONSUMER_TYPES for n in names):
+        return True
+    return umo.startswith("amber_speaker:") or umo.startswith("fishbuddy:")
 _URL_RE = re.compile(r"https?://\S+")
 _MD_RE = re.compile(r"[*_`#>|~]+")
 _EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F]")
@@ -2348,6 +2384,36 @@ class AmberSpeakerPlugin(Star):
         self._seen_umo: set[str] = set()
         global _PLUGIN_CONTEXT
         _PLUGIN_CONTEXT = context
+
+    @filter.on_decorating_result()
+    async def strip_actions_for_other_platforms(self, event: AstrMessageEvent):
+        """非音箱平台（QQ/微信/Telegram…）发出去前去掉〔动作〕旁白。
+
+        主插件自带，不用再单独装 qq_plaintext；装了自己那份也能共存（幂等）。
+        只动 Plain 文本、不改人设/历史/LLM 请求；整条只有动作词时保留原文，避免空消息。
+        """
+        if event_uses_cues(event):
+            return
+        try:
+            result = event.get_result()
+            if not result or not result.chain:
+                return
+            plains = [c for c in result.chain if isinstance(c, Plain) and c.text]
+            if not plains:
+                return
+            cleaned = [strip_action_cues(c.text) for c in plains]
+            if not any(t.strip() for t in cleaned):
+                logger.info("[动作净化] 整条都是动作旁白，保留原文：%r", plains[0].text[:60])
+                return
+            changed = False
+            for comp, new in zip(plains, cleaned):
+                if new != comp.text:
+                    if not changed:
+                        logger.info("[动作净化] %r -> %r", comp.text[:120], new[:120])
+                    comp.text = new
+                    changed = True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[动作净化] 处理失败（不影响发送）：%s", exc)
 
     @filter.after_message_sent()
     async def flush_reply_after_send(self, event: AstrMessageEvent):

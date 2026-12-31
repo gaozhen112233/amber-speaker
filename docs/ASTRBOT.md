@@ -275,16 +275,13 @@ SenseVoice 会把「大肥鱼」稳定识别成「大菲鱼 / 大培鱼 / 大黑
    「把动作写成〔词〕」的说明。这段说明跟着共享历史跑到 QQ，表现是
    **QQ 里每句话都挂一个〔尾巴一晃〕**。
 
-   修法不是改人设，是**出站清洗**：`contrib/astrbot_plugin_qq_plaintext/` 会在
-   `on_decorating_result` 里按平台判断，只清 QQ 的〔〕〖〗，音箱和 fishbuddy 不动；
-   整条消息只有一个动作词时保留原文（否则会发出空消息）。
+   修法不是改人设，是**出站清洗**。自 2026-12-31 起，**主插件 `astrbot_plugin_amber_speaker`
+   已经内置**了通用净化：`on_decorating_result` 里只要平台不是「会消费动作词的」
+   （`amber_speaker` / `fishbuddy`），发出去前一律去掉〔〕〖〗；QQ、微信、Telegram 等
+   所有适配器都覆盖，不需要再另装插件。整条消息只有动作词时保留原文（否则会发出空消息）。
 
-   ```bash
-   cp -r contrib/astrbot_plugin_qq_plaintext <AstrBot>/data/plugins/
-   docker restart astrbot
-   ```
-
-   日志判据：`[QQ纯文字] '旧' -> '新'`。
+   日志判据：`[动作净化] '旧' -> '新'`（老插件 `astrbot_plugin_qq_plaintext` 打的是
+   `[QQ纯文字]`，它只认 aiocqhttp；主插件升级后可以不装）。
 
 > ⚠️ `update_conversation` 是**无锁整段覆盖写**，两个平台并发时会互相冲掉历史。
 > 出现「她忘了刚才说的话」，先看这个。

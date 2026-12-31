@@ -148,7 +148,7 @@ tools/
   amber_keepalive.sh  Magisk 保活脚本
 contrib/
   astrbot_plugin_amber_speaker/   把音箱接进 AstrBot 的消息平台插件
-  astrbot_plugin_qq_plaintext/    QQ 侧去掉〔动作〕旁白（可选）
+  astrbot_plugin_qq_plaintext/    旧版 QQ 侧去掉〔动作〕旁白（主插件已内置通用净化）
 examples/             配置与格式示例
 docs/                 部署、硬件、设置、接口、排障、二次开发
 ```
