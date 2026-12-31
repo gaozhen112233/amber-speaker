@@ -182,6 +182,10 @@ public final class Body {
             if (word.overlay != null && overlays.add(word.overlay)) {
                 sink.send("exp " + word.overlay + " 1");
             }
+            if (word.fullMotion != null) {
+                // 整段动作走 native 的 motion：优先抢占 gestures_ 队里没播完的动作
+                sink.send("motion " + word.fullMotion);
+            }
             if (word.handDown) {
                 putHandDown();
             }

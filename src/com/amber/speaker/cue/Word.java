@@ -45,6 +45,8 @@ public final class Word {
     String channel;
     Param[] hold;
     String overlay;
+    /** 整段动作（model 里的一条 motion3 全曲线动作，播完自己停）。 */
+    String fullMotion;
     String handOn;
     String handOff;
     boolean handDown;
@@ -77,6 +79,12 @@ public final class Word {
     /** 打开/关闭一个表情。表情是叠加层，不占通道，所以能和任何姿势同时存在。 */
     public Word overlay(String name) {
         this.overlay = name;
+        return this;
+    }
+
+    /** 播一条整段动作（index.txt 里 [motion] 的名字），演完自己停。 */
+    public Word motion(String name) {
+        this.fullMotion = name;
         return this;
     }
 

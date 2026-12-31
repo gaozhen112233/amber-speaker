@@ -194,6 +194,35 @@ public final class WordTable {
         put("左右张望", (a, s, n) -> Word.w().move(
                 Word.t("ParamEyeBallX", scale("0:0 .15:.8 .75:.8 1:-.8 1.6:-.8 1.9:0", s)),
                 Word.t("FaceAngleX", scale("0:0 .15:8 .75:8 1:-8 1.6:-8 1.9:0", s))));
+
+        // —— 整段动作（2026-12-31 接入说话表演）——
+        // 这些不是几条关键帧，而是 model 的 motion3 完整动画（AngleX/Y/Z + 眼睑/嘴型/身体），
+        // 走 native 的 motion 指令，演完自己停。和手部道具动作共用 gestures_ 队列。
+        // 名字必须和 assets/model/index.txt 的 [motion] 段一致。
+        put("好奇歪头", (a, s, n) -> Word.w().motion("好奇歪头"));
+        put("歪头杀", (a, s, n) -> Word.w().motion("歪头杀"));
+        put("甩甩头发", (a, s, n) -> Word.w().motion("甩甩头发"));
+        put("开心摇摆", (a, s, n) -> Word.w().motion("开心摇摆"));
+        put("蹦两下", (a, s, n) -> Word.w().motion("蹦两下"));
+        put("转个圈", (a, s, n) -> Word.w().motion("转个圈"));
+        put("蹲下看看", (a, s, n) -> Word.w().motion("蹲下看看"));
+        put("鞠躬行礼", (a, s, n) -> Word.w().motion("鞠躬行礼"));
+        put("拨头发", (a, s, n) -> Word.w().motion("拨头发"));
+        put("踮脚雀跃", (a, s, n) -> Word.w().motion("踮脚雀跃"));
+        put("哼歌摇头", (a, s, n) -> Word.w().motion("哼歌摇头"));
+        put("打哈欠", (a, s, n) -> Word.w().motion("打哈欠"));
+        put("揉眼睛", (a, s, n) -> Word.w().motion("揉眼睛"));
+        put("伸懒腰", (a, s, n) -> Word.w().motion("伸懒腰"));
+        put("大伸懒腰", (a, s, n) -> Word.w().motion("大伸懒腰"));
+        put("低头看手", (a, s, n) -> Word.w().motion("低头看手"));
+        put("看窗外", (a, s, n) -> Word.w().motion("看窗外"));
+        put("左右大张望", (a, s, n) -> Word.w().motion("左右大张望"));
+        put("环视伸展", (a, s, n) -> Word.w().motion("环视伸展"));
+        put("闻一闻", (a, s, n) -> Word.w().motion("闻一闻"));
+        put("打喷嚏", (a, s, n) -> Word.w().motion("打喷嚏"));
+        put("伸懒打挺", (a, s, n) -> Word.w().motion("伸懒打挺"));
+        put("叹口气", (a, s, n) -> Word.w().motion("叹口气"));
+        put("困困点头", (a, s, n) -> Word.w().motion("困困点头"));
     }
 
     // ---------------------------------------------------------------- 组合词
