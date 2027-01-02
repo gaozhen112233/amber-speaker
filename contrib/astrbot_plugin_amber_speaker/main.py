@@ -360,10 +360,26 @@ def _split_syllable(s: str) -> tuple[str, str]:
     return "", s
 
 
+# 只保留真正常被 ASR 听混的声母对（2027-01-02 收紧）。
+# 原来按「bpmf / dtnl / gkh / jqx」整组互认，宽到离谱：电视里「她没(ta mei)」
+# 能近音命中「大肥(da fei)」——t/d 同组、m/f 同组；「搭配/娜贝/教育」也都能命中。
+# 实测 36 小时里电视把音箱叫醒 15 次以上，几乎全是这种「同组但不相干」的误配。
+# 现在只留观察到的真实混淆：f↔p（大培鱼）、f↔h（大灰鱼）、n↔l、卷舌/平舌。
+_INITIAL_CONFUSIONS = frozenset((
+    ("f", "p"), ("p", "f"),
+    ("f", "h"), ("h", "f"),
+    ("n", "l"), ("l", "n"),
+    ("z", "zh"), ("zh", "z"), ("c", "ch"), ("ch", "c"), ("s", "sh"), ("sh", "s"),
+))
+
+
 def _same_initial_group(a: str, b: str) -> bool:
-    for grp in _INITIAL_GROUPS:
-        if a in grp and b in grp:
-            return True
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if (a, b) in _INITIAL_CONFUSIONS:
+        return True
     # 卷舌和平舌互认：zh/z、ch/c、sh/s 只差一个 h
     return a.replace("h", "") == b.replace("h", "") and a and b
 
@@ -445,7 +461,7 @@ def _window_matches(win: list[str], target: list[str]) -> bool:
     return bad <= (1 if len(target) >= 3 else 0)
 
 
-def find_wake(text: str, words: list[str]) -> tuple[str, int, int] | None:
+def find_wake(text: str, words: list[str]) -> tuple[str, int, int, bool] | None:
     """在识别文本里找唤醒词，容忍同音字和近音字，返回 (原文里的词, 起, 止)。
 
     <p>为什么必须按拼音：SiliconFlow 的 SenseVoice 把「大肥鱼」稳定识别成
@@ -469,7 +485,8 @@ def find_wake(text: str, words: list[str]) -> tuple[str, int, int] | None:
         # 第一层：原字直接命中，最快也不会乱扩
         at = text.find(w)
         if at >= 0:
-            return w, at, at + len(w)
+            # exact=True：原字直接命中，不靠音近容错
+            return w, at, at + len(w), True
 
         # 第二层：按音节窗口比，容忍近音（同音字「大菲鱼」也走这一层）
         want = [p for p, _ in _syllables(w)]
@@ -480,7 +497,8 @@ def find_wake(text: str, words: list[str]) -> tuple[str, int, int] | None:
             if _window_matches([p for p, _ in heard[i:i + n]], want):
                 start = heard[i][1]
                 end = heard[i + n - 1][1] + 1
-                return text[start:end], start, end
+                # 音节窗口命中：即使同音字也算容错命中（需要声纹背书）
+                return text[start:end], start, end, False
     return None
 
 
@@ -1707,6 +1725,7 @@ class AmberSpeakerPlatform(Platform):
         # 声纹：只打日志，先观察准不准（别急着接权限——误认主人比听不出来更糟）。
         # 有声时长不足 1.2 秒就别判：整段可能很长（前后静音），但真正的人声只有几百毫秒，
         # 裁剪后不够 0.8 秒会退回含噪整段，算出来的分数是垃圾（实测 360ms 那段判成 0.13）。
+        speaker_fresh = False
         if self.speaker is not None and self._last_clip and int(res.get("voice_ms") or 0) >= 1200:
             try:
                 name, score = await asyncio.to_thread(self.speaker.identify, self._last_clip)
@@ -1717,6 +1736,7 @@ class AmberSpeakerPlatform(Platform):
                 else:
                     logger.info("[音箱] 说话人=%s 相似度=%.2f", name or "未知", score)
                     self._speaker_now = (name, score, time.time())
+                    speaker_fresh = True
                     self._write_speaker_state(name, score)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[音箱] 声纹判断失败（不影响识别）：%s", exc)
@@ -1811,6 +1831,34 @@ class AmberSpeakerPlatform(Platform):
             else:
                 logger.info("[音箱] 没叫她，忽略：%s", text[:40])
             return
+        # 容错命中（近音/同音，不是原字）必须有主人声纹背书（2027-01-02）。
+        # 实测电视 36 小时误唤醒 15+ 次：叫她「她没/他没/它背/娜贝/搭配/大飞鱼/教育…」，
+        # 全是声纹 0.04~0.22 的电视声。原字精确命中（真的说了「大肥鱼」「小鱼」）不受限。
+        if not hit[3] and self.speaker is not None and self.speaker.names():
+            ok = False
+            why = ""
+            if speaker_fresh:
+                nm, sc, _ts = self._speaker_now
+                ok = (nm == "主人") or (sc >= 0.58)
+                why = "本轮 %s %.2f" % (nm or "未知", sc)
+            elif self._last_clip:
+                # 短句（voice_ms < 1200）平时不判声纹；只在容错命中时补判一次，宁慢 0.1 秒也别误唤醒
+                try:
+                    nm2, sc2 = await asyncio.to_thread(self.speaker.identify, self._last_clip)
+                    if sc2 >= 0:
+                        ok = (nm2 == "主人") or (sc2 >= 0.58)
+                        why = "补判 %s %.2f" % (nm2 or "未知", sc2)
+                    else:
+                        why = "补判失败（太短）"
+                except Exception as exc:  # noqa: BLE001
+                    why = "补判异常 %s" % exc
+            if not ok:
+                logger.info(
+                    "[音箱] 容错命中「%s」但声纹不像主人，当环境声忽略（%s）：%s",
+                    hit[0], why, text[:40],
+                )
+                return
+
         keyword = hit[0]
         # 喊了名字：接话轮数归零，重新获得完整的接话额度。
         self._followups = 0
